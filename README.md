@@ -66,6 +66,12 @@ Real screenshots taken from the device with the built-in screenshot download.
 * The map keeps zooming in down to 5 km, so you can see streets and runways.
 * Fixed: changing the radius while the screen was fetching plane data used to skip the map reload.
 
+### Satellite maps
+* Two new map styles next to DARK GRAY and ROADMAP:
+  * **SATELLITE:** worldwide satellite imagery from [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9).
+  * **SWISS PHOTO:** high-resolution aerial photos of Switzerland from [swisstopo SWISSIMAGE](https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10). Outside Switzerland it falls back to Esri satellite.
+* Pick them with `<` `>` next to **Map Style** under SET → RADAR, or in the web console's Radar tab. Both are darkened a little so planes and labels stay readable.
+
 ### Pinch-to-zoom
 * **Pinch** with two fingers to zoom in on a cluster of planes (down to about 0.8 km across) and back out.
 * **Drag** with one finger to look around while zoomed in.
@@ -87,7 +93,7 @@ Real screenshots taken from the device with the built-in screenshot download.
 
 ### 1. 🛫 Flight radar
 * **Realtime ADS-B data:** queries `adsb.lol`, `adsb.fi` and `airplanes.live` in turn, so if one source fails the next is tried.
-* **Lightweight dimmed maps:** **ArcGIS Dark Gray** (very light dark map) or **Google Roadmap** (dimmed by 45%), so planes and radar info stand out.
+* **Dimmed background maps:** **ArcGIS Dark Gray**, **Google Roadmap**, **Esri satellite** or **swisstopo aerial photos** (Switzerland), darkened so planes and radar info stand out.
 * **Rotating aircraft icons with labels:** each plane's icon turns with its heading and shows a heading vector, callsign, type, altitude (`ft`/`m`), speed (`kt`/`km/h`) and distance.
 * **Airport presets:** Benglen, Zurich, Geneva, London, Paris, Frankfurt, Incheon, Busan, Jeju, Tokyo Narita and Haneda, Singapore, Hong Kong, Bangkok, Dubai, Sydney, New York and Los Angeles, plus custom latitude/longitude.
 
@@ -175,4 +181,4 @@ The sketch must be in a folder with the same name: `radar-360/radar-360.ino`. Op
 ## 🙏 Credits
 
 Original firmware by [kojang07](https://github.com/kojang07): **[kojang07/Radar-360](https://github.com/kojang07/Radar-360)**.
-Aircraft data from [adsb.lol](https://adsb.lol/), [adsb.fi](https://adsb.fi/) and [airplanes.live](https://airplanes.live/). Routes and aircraft details from [adsbdb](https://www.adsbdb.com/), photos from [airport-data.com](https://www.airport-data.com/), weather from [Open-Meteo](https://open-meteo.com/) and rain radar from [RainViewer](https://www.rainviewer.com/).
+Aircraft data from [adsb.lol](https://adsb.lol/), [adsb.fi](https://adsb.fi/) and [airplanes.live](https://airplanes.live/). Routes and aircraft details from [adsbdb](https://www.adsbdb.com/), photos from [airport-data.com](https://www.airport-data.com/), maps from Esri, Google and [swisstopo](https://www.swisstopo.admin.ch/), weather from [Open-Meteo](https://open-meteo.com/) and rain radar from [RainViewer](https://www.rainviewer.com/).

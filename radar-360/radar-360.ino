@@ -56,6 +56,7 @@
 // 0. OTA 버전 관리 설정
 // ==========================================
 #define FW_VERSION "1.0.2"
+#define MAP_STYLE_COUNT 4
 const char* GITHUB_VERSION_URL = "https://raw.githubusercontent.com/kojang07/Radar-360/main/version.json";
 
 String otaLatestVer = FW_VERSION;
@@ -83,7 +84,7 @@ struct RadarConfig {
   int    minAltFt   = 0;
   int    maxAltFt   = 60000;
   int    maxAc      = 24;
-  int    mapStyle   = 0;      // 0: ArcGIS Dark Gray (초경량), 1: Google Roadmap (경량)
+  int    mapStyle   = 0;      // 0: ArcGIS Dark Gray, 1: Google Roadmap, 2: Esri satellite, 3: swisstopo aerial photo (Switzerland)
 
   int    unitDist   = 0;      // 0: km, 1: nm
   int    unitAlt    = 1;      // 0: m,  1: ft
@@ -436,7 +437,7 @@ void loadConfig() {
   cfg.minAltFt      = preferences.getInt("minAlt", 0);
   cfg.maxAltFt      = preferences.getInt("maxAlt", 60000);
   cfg.maxAc         = preferences.getInt("maxAc", 24);
-  cfg.mapStyle      = constrain(preferences.getInt("mapSty", 0), 0, 1);
+  cfg.mapStyle      = constrain(preferences.getInt("mapSty", 0), 0, MAP_STYLE_COUNT - 1);
   cfg.unitDist      = preferences.getInt("uDist", 0);
   cfg.unitAlt       = preferences.getInt("uAlt", 1);
   cfg.unitSpeed     = preferences.getInt("uSpd", 1);
@@ -706,17 +707,28 @@ void fetchMapTiles() {
       int drawY = CY + (int)round((centerTy + dy) * 256.0 - homePy);
       if (drawX >= SCREEN_W || drawY >= SCREEN_H || drawX + 256 <= 0 || drawY + 256 <= 0) continue;
 
-      String url = (cfg.mapStyle == 1)
-        ? "https://mt1.google.com/vt/lyrs=m&hl=en&x=" + String(tx) + "&y=" + String(ty) + "&z=" + String(z)
-        : "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/" + String(z) + "/" + String(ty) + "/" + String(tx);
+      String zs = String(z), xs = String(tx), ys = String(ty);
+      String esriSat = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/" + zs + "/" + ys + "/" + xs;
+      String url;
+      switch (cfg.mapStyle) {
+        case 1:  url = "https://mt1.google.com/vt/lyrs=m&hl=en&x=" + xs + "&y=" + ys + "&z=" + zs; break;
+        case 2:  url = esriSat; break;
+        case 3:  url = "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/" + zs + "/" + xs + "/" + ys + ".jpeg"; break;
+        default: url = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/" + zs + "/" + ys + "/" + xs; break;
+      }
 
-      if (downloadAndDrawTile(client, url, drawX, drawY)) okCount++;
+      bool tileOk = downloadAndDrawTile(client, url, drawX, drawY);
+      // swisstopo only covers Switzerland: fall back to Esri satellite for tiles outside it
+      if (!tileOk && cfg.mapStyle == 3) tileOk = downloadAndDrawTile(client, esriSat, drawX, drawY);
+      if (tileOk) okCount++;
       delay(15);
     }
   }
 
   if (okCount > 0) {
-    dimMapSprite(cfg.mapStyle == 1 ? 0.45f : 0.75f);
+    // Darken the map so planes and labels stand out (satellite photos are bright and busy)
+    static const float DIM[MAP_STYLE_COUNT] = {0.75f, 0.45f, 0.60f, 0.60f};
+    dimMapSprite(DIM[constrain(cfg.mapStyle, 0, MAP_STYLE_COUNT - 1)]);
   }
 
   if (isWx && z <= 7) {
@@ -977,6 +989,8 @@ const char WEB_HTML[] PROGMEM = R"rawliteral(
           <select id="mapStyle" name="mapStyle">
             <option value="0">ArcGIS Dark Gray (dark map)</option>
             <option value="1">Google Roadmap (standard map)</option>
+            <option value="2">Satellite (Esri World Imagery)</option>
+            <option value="3">Swiss aerial photo (swisstopo, Switzerland only)</option>
           </select>
         </div>
         <div class="field"><label>Latitude (WGS-84)</label><input type="number" id="lat" name="lat" step="0.0001"></div>
@@ -1449,7 +1463,7 @@ void setupWebServer() {
       cfg.tzPosix = "GMT0BST,M3.5.0/1,M10.5.0"; cfg.tzLabel = "LONDON (UK)";
       configTzTime(cfg.tzPosix.c_str(), "pool.ntp.org", "time.nist.gov");
     }
-    if (server.hasArg("mapStyle"))   cfg.mapStyle   = constrain(server.arg("mapStyle").toInt(), 0, 1);
+    if (server.hasArg("mapStyle"))   cfg.mapStyle   = constrain(server.arg("mapStyle").toInt(), 0, MAP_STYLE_COUNT - 1);
     if (server.hasArg("lat"))        cfg.lat        = server.arg("lat").toDouble();
     if (server.hasArg("lon"))        cfg.lon        = server.arg("lon").toDouble();
     if (server.hasArg("radiusKm"))   cfg.radiusKm   = constrain(server.arg("radiusKm").toFloat(), 5.0f, 200.0f);
@@ -2150,7 +2164,7 @@ const TouchPreset TOUCH_PRESETS[9] = {
   {"PARIS",     49.0097,   2.5479, "CET-1CEST,M3.5.0,M10.5.0/3", "PARIS (CET)"},
   {"NEWYORK",   40.6413, -73.7781, "EST5EDT,M3.2.0,M11.1.0", "NEW YORK (ET)"}
 };
-const char* MAP_NAMES[2] = {"DARK GRAY", "ROADMAP"};
+const char* MAP_NAMES[MAP_STYLE_COUNT] = {"DARK GRAY", "ROADMAP", "SATELLITE", "SWISS PHOTO"};
 
 // ---- Gestures: tap (on release), drag to move around when zoomed, two-finger pinch to zoom
 int gState = 0;                 // 0 idle, 1 finger down, 2 dragging, 3 pinching
@@ -2277,7 +2291,7 @@ void drawSettingsMenuOverlay() {
   };
 
   if (settingsTab == 0) {
-    drawStepRow(104, "Map Style", MAP_NAMES[constrain(cfg.mapStyle, 0, 1)]);
+    drawStepRow(104, "Map Style", MAP_NAMES[constrain(cfg.mapStyle, 0, MAP_STYLE_COUNT - 1)]);
     drawStepRow(162, "Radius", String((int)cfg.radiusKm) + " km");
 
     drawToggleBtn(28,  226, 136, 46, cfg.unitDist == 1 ? "Dist: nm" : "Dist: km", true);
@@ -2393,7 +2407,8 @@ void handleTap(int tx, int ty) {
 
     if (settingsTab == 0) {
       if (ty >= 104 && ty <= 148) {
-        if ((tx >= 205 && tx <= 253) || (tx >= 402 && tx <= 450)) cfg.mapStyle = 1 - cfg.mapStyle;
+        if (tx >= 205 && tx <= 253) cfg.mapStyle = (cfg.mapStyle + MAP_STYLE_COUNT - 1) % MAP_STYLE_COUNT;
+        else if (tx >= 402 && tx <= 450) cfg.mapStyle = (cfg.mapStyle + 1) % MAP_STYLE_COUNT;
       } else if (ty >= 162 && ty <= 206) {
         // Radius steps: 5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200 km
         static const float STEPS[] = {5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200};
