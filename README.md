@@ -120,7 +120,7 @@ Real screenshots taken from the device with the built-in screenshot download.
 
 ### 3. 👆 Touch UI (GT911)
 * **`[VIEW]` button:** switches between flight radar and weather view.
-* **`[SET]` button:** a three-tab settings screen (`RADAR` / `WEATHER` / `SYSTEM`) for map style, radius, units, what to show and screen brightness.
+* **`[SET]` button:** a four-tab settings screen (`RADAR` / `WEATHER` / `DATA` / `SYSTEM`). Each tab is a list you can **drag up and down to scroll**, so every setting is available on the screen: map style, radius, units, labels, altitude limits, weather card items, live sessions, recording and replay, Auto Info, brightness and more. Changes apply after **SAVE & APPLY**; CANCEL undoes them.
 * **Location name (bottom right):** tap it to open a 3×3 location picker. The map, aircraft, weather and time zone switch to the chosen location right away.
 
 ### 4. 🌐 Web console with live 480×480 preview

@@ -2410,7 +2410,14 @@ void applyPendingAircraftData() {
 bool showRegionMenu   = false;
 bool showViewMenu     = false;
 bool showSettingsMenu = false;
-int  settingsTab      = 0; // 0:RADAR, 1:WEATHER, 2:SYSTEM
+int  settingsTab      = 0; // 0:RADAR, 1:WEATHER, 2:DATA, 3:SYSTEM
+
+// Settings screen: each tab is a scrollable list of rows (drag up/down to scroll)
+const int SET_TABS = 4;
+const int SET_VIEW_Y = 96, SET_VIEW_H = 302, SET_ROW_H = 50;
+int settingsScroll = 0, settingsMaxScroll = 0;
+bool confirmDelete = false;
+unsigned long recDeletedAt = 0;
 unsigned long lastTouchTime = 0;
 
 struct TouchPreset {
@@ -2430,7 +2437,7 @@ const TouchPreset TOUCH_PRESETS[9] = {
 const char* MAP_NAMES[MAP_STYLE_COUNT] = {"DARK GRAY", "ROADMAP", "SATELLITE", "SWISS PHOTO"};
 
 // ---- Gestures: tap (on release), drag to move around when zoomed, two-finger pinch to zoom
-int gState = 0;                 // 0 idle, 1 finger down, 2 dragging, 3 pinching
+int gState = 0;                 // 0 idle, 1 finger down, 2 dragging, 3 pinching, 4 scrolling settings
 int gStartX = 0, gStartY = 0, gLastX = 0, gLastY = 0;
 float pinchD0 = 1, pinchR0 = 1;
 double pinchLat0 = 0, pinchLon0 = 0;
@@ -2481,6 +2488,15 @@ void handleTouchInput() {
   int x = tp[0].x, y = tp[0].y;
   if (gState == 0) { gState = 1; gStartX = gLastX = x; gStartY = gLastY = y; return; }
   if (gState == 3) { gState = 2; gLastX = x; gLastY = y; return; }   // one finger left after a pinch
+  // Settings: drag up/down to scroll the list
+  if (gState == 1 && showSettingsMenu && abs(y - gStartY) > 10 && gStartY >= SET_VIEW_Y && gStartY <= SET_VIEW_Y + SET_VIEW_H) {
+    gState = 4; gLastY = gStartY;
+  }
+  if (gState == 4) {
+    settingsScroll = constrain(settingsScroll - (y - gLastY), 0, settingsMaxScroll);
+    gLastY = y;
+    return;
+  }
   if (gState == 1 && gesturesAllowed() && isZoomed() && hypot((float)(x - gStartX), (float)(y - gStartY)) > 12) {
     gState = 2; gLastX = gStartX; gLastY = gStartY;
   }
@@ -2515,6 +2531,144 @@ void drawTopActionButtons() {
   radarCanvas.drawString("SET", sx + sw / 2, sy + 15);
 }
 
+enum { ROW_STEP, ROW_CHOICE, ROW_TOGGLE, ROW_ACTION, ROW_INFO };
+enum SetId : uint8_t {
+  S_NONE, S_MAP, S_RADIUS, S_UDIST, S_UALT, S_USPD, S_MAPBG, S_SCAN, S_CALL, S_ALT, S_SPD, S_HDG, S_DST,
+  S_TYPE, S_VEC, S_MAXAC, S_MINALT, S_MAXALT,
+  S_TEMP, S_PRECU, S_WXCARD, S_WXLOC, S_FEEL, S_WPRC, S_HUM, S_WIND, S_PRES,
+  S_DMODE, S_LIVEMIN, S_REFRESH, S_REC, S_REPLAY, S_BG, S_PREF, S_AUTOINFO, S_DELREC,
+  S_BRIGHT, S_AP, S_RESTART
+};
+struct SetRow { uint8_t type; uint8_t id; const char* label; String value; bool on; };
+const int SET_MAX_ROWS = 20;
+
+// Move v to the previous/next entry of a list of allowed values
+int stepList(int v, const int* list, int n, int dir) {
+  int cur = 0;
+  for (int k = 0; k < n; k++) if (v >= list[k]) cur = k;
+  return list[constrain(cur + dir, 0, n - 1)];
+}
+static const int L_RADIUS[]  = {5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200};
+static const int L_MAXAC[]   = {5, 10, 15, 20, 24, 30, 40};
+static const int L_MINALT[]  = {0, 500, 1000, 2000, 5000, 10000, 20000};
+static const int L_MAXALT[]  = {2000, 5000, 10000, 20000, 30000, 45000, 60000};
+static const int L_LIVEMIN[] = {10, 15, 30, 60, 120};
+static const int L_REFRESH[] = {5, 10, 15, 20, 30, 60};
+static const int L_BG[]      = {0, 2, 5, 10};
+static const int L_AUTO[]    = {0, 5, 8, 10, 15, 20, 30};
+#define LN(a) (int)(sizeof(a) / sizeof(a[0]))
+
+String altStr(int ft) { return (cfg.unitAlt == 1) ? String(ft) + " ft" : String((int)(ft * 0.3048f)) + " m"; }
+
+int buildSettingsRows(SetRow* r) {
+  int n = 0;
+  auto add = [&](uint8_t type, uint8_t id, const char* label, String val, bool on) {
+    if (n < SET_MAX_ROWS) { r[n].type = type; r[n].id = id; r[n].label = label; r[n].value = val; r[n].on = on; n++; }
+  };
+  auto step = [&](uint8_t id, const char* l, String v) { add(ROW_STEP, id, l, v, false); };
+  auto choice = [&](uint8_t id, const char* l, String v) { add(ROW_CHOICE, id, l, v, true); };
+  auto tog = [&](uint8_t id, const char* l, bool on) { add(ROW_TOGGLE, id, l, on ? "ON" : "OFF", on); };
+
+  if (settingsTab == 0) {
+    step(S_MAP, "Map style", MAP_NAMES[constrain(cfg.mapStyle, 0, MAP_STYLE_COUNT - 1)]);
+    step(S_RADIUS, "Radius", String((int)cfg.radiusKm) + " km");
+    choice(S_UDIST, "Distance unit", cfg.unitDist == 1 ? "nm" : "km");
+    choice(S_UALT, "Altitude unit", cfg.unitAlt == 1 ? "ft" : "m");
+    choice(S_USPD, "Speed unit", cfg.unitSpeed == 1 ? "kt" : "km/h");
+    tog(S_MAPBG, "Map background", cfg.showMapBg);
+    tog(S_SCAN, "Scan line", cfg.showScanLine);
+    tog(S_CALL, "Callsign", cfg.showCallsign);
+    tog(S_TYPE, "Aircraft type", cfg.showAcType);
+    tog(S_ALT, "Altitude", cfg.showAltitude);
+    tog(S_SPD, "Speed", cfg.showSpeed);
+    tog(S_HDG, "Heading", cfg.showHeading);
+    tog(S_DST, "Distance", cfg.showDistance);
+    tog(S_VEC, "Heading vectors", cfg.showVectors);
+    step(S_MAXAC, "Max aircraft", String(cfg.maxAc));
+    step(S_MINALT, "Min altitude", altStr(cfg.minAltFt));
+    step(S_MAXALT, "Max altitude", altStr(cfg.maxAltFt));
+  } else if (settingsTab == 1) {
+    choice(S_TEMP, "Temperature", cfg.unitTemp == 0 ? "C" : "F");
+    choice(S_PRECU, "Precip. unit", cfg.unitPrecip == 0 ? "mm" : "in");
+    tog(S_WXCARD, "Weather card", cfg.wxShowCards);
+    tog(S_WXLOC, "Use radar loc.", cfg.wxUseRadarLoc);
+    tog(S_FEEL, "Feels like", cfg.wxFeelsLike);
+    tog(S_WPRC, "Precipitation", cfg.wxPrecip);
+    tog(S_HUM, "Humidity", cfg.wxHumidity);
+    tog(S_WIND, "Wind", cfg.wxWind);
+    tog(S_PRES, "Pressure", cfg.wxPressure);
+  } else if (settingsTab == 2) {
+    choice(S_DMODE, "Aircraft data", cfg.dataMode == 0 ? "ON DEMAND" : "ALWAYS");
+    step(S_LIVEMIN, "Session length", String(cfg.liveMin) + " min");
+    step(S_REFRESH, "Always-live rate", String(cfg.refreshSec) + " s");
+    step(S_AUTOINFO, "Auto Info", cfg.autoInfoSec > 0 ? String(cfg.autoInfoSec) + " s" : String("OFF"));
+    tog(S_PREF, "Prefetch 3", cfg.prefetch);
+    tog(S_REC, "Record live", cfg.recordOn);
+    tog(S_REPLAY, "Replay", cfg.replayOn);
+    step(S_BG, "Bg sample", cfg.bgSampleMin > 0 ? String(cfg.bgSampleMin) + " min" : String("OFF"));
+    const char* dl = (millis() - recDeletedAt < 3000 && recDeletedAt) ? "Recordings deleted"
+                   : confirmDelete ? "Tap again to delete" : "Delete recordings";
+    add(ROW_ACTION, S_DELREC, dl, "", confirmDelete);
+  } else {
+    step(S_BRIGHT, "Brightness", String(cfg.brightness) + " %");
+    add(ROW_INFO, S_NONE, "", "FW v" + String(FW_VERSION) + " - " + cfg.ssid, false);
+    add(ROW_INFO, S_NONE, "", "http://" + WiFi.localIP().toString() + "  " + cfg.hostname + ".local", true);
+    add(ROW_ACTION, S_AP, "Wi-Fi AP setup", "", false);
+    add(ROW_ACTION, S_RESTART, "Restart ESP32", "", false);
+  }
+  return n;
+}
+
+void settingsRowChange(uint8_t id, int dir) {
+  if (id != S_DELREC) confirmDelete = false;
+  switch (id) {
+    case S_MAP:     cfg.mapStyle = (cfg.mapStyle + (dir < 0 ? MAP_STYLE_COUNT - 1 : 1)) % MAP_STYLE_COUNT; break;
+    case S_RADIUS:  cfg.radiusKm = stepList((int)(cfg.radiusKm + 0.5f), L_RADIUS, LN(L_RADIUS), dir); break;
+    case S_UDIST:   cfg.unitDist = 1 - cfg.unitDist; break;
+    case S_UALT:    cfg.unitAlt = 1 - cfg.unitAlt; break;
+    case S_USPD:    cfg.unitSpeed = 1 - cfg.unitSpeed; break;
+    case S_MAPBG:   cfg.showMapBg = !cfg.showMapBg; break;
+    case S_SCAN:    cfg.showScanLine = !cfg.showScanLine; break;
+    case S_CALL:    cfg.showCallsign = !cfg.showCallsign; break;
+    case S_TYPE:    cfg.showAcType = !cfg.showAcType; break;
+    case S_ALT:     cfg.showAltitude = !cfg.showAltitude; break;
+    case S_SPD:     cfg.showSpeed = !cfg.showSpeed; break;
+    case S_HDG:     cfg.showHeading = !cfg.showHeading; break;
+    case S_DST:     cfg.showDistance = !cfg.showDistance; break;
+    case S_VEC:     cfg.showVectors = !cfg.showVectors; break;
+    case S_MAXAC:   cfg.maxAc = stepList(cfg.maxAc, L_MAXAC, LN(L_MAXAC), dir); break;
+    case S_MINALT:  cfg.minAltFt = stepList(cfg.minAltFt, L_MINALT, LN(L_MINALT), dir); break;
+    case S_MAXALT:  cfg.maxAltFt = stepList(cfg.maxAltFt, L_MAXALT, LN(L_MAXALT), dir); break;
+    case S_TEMP:    cfg.unitTemp = 1 - cfg.unitTemp; break;
+    case S_PRECU:   cfg.unitPrecip = 1 - cfg.unitPrecip; break;
+    case S_WXCARD:  cfg.wxShowCards = !cfg.wxShowCards; break;
+    case S_WXLOC:   cfg.wxUseRadarLoc = !cfg.wxUseRadarLoc; break;
+    case S_FEEL:    cfg.wxFeelsLike = !cfg.wxFeelsLike; break;
+    case S_WPRC:    cfg.wxPrecip = !cfg.wxPrecip; break;
+    case S_HUM:     cfg.wxHumidity = !cfg.wxHumidity; break;
+    case S_WIND:    cfg.wxWind = !cfg.wxWind; break;
+    case S_PRES:    cfg.wxPressure = !cfg.wxPressure; break;
+    case S_DMODE:   cfg.dataMode = 1 - cfg.dataMode; break;
+    case S_LIVEMIN: cfg.liveMin = stepList(cfg.liveMin, L_LIVEMIN, LN(L_LIVEMIN), dir); break;
+    case S_REFRESH: cfg.refreshSec = stepList(cfg.refreshSec, L_REFRESH, LN(L_REFRESH), dir); break;
+    case S_AUTOINFO:cfg.autoInfoSec = stepList(cfg.autoInfoSec, L_AUTO, LN(L_AUTO), dir); break;
+    case S_PREF:    cfg.prefetch = !cfg.prefetch; break;
+    case S_REC:     cfg.recordOn = !cfg.recordOn; break;
+    case S_REPLAY:  cfg.replayOn = !cfg.replayOn; break;
+    case S_BG:      cfg.bgSampleMin = stepList(cfg.bgSampleMin, L_BG, LN(L_BG), dir); break;
+    case S_DELREC:
+      if (!confirmDelete) confirmDelete = true;
+      else { clearRecordings(); confirmDelete = false; recDeletedAt = millis(); }
+      break;
+    case S_BRIGHT:
+      cfg.brightness = constrain(cfg.brightness + dir * 10, 10, 100);
+      lcd.setBrightness(map(cfg.brightness, 10, 100, 25, 255));
+      break;
+    case S_AP:      runApSetupPortal(); break;
+    case S_RESTART: ESP.restart(); break;
+  }
+}
+
 void drawSettingsMenuOverlay() {
   if (!showSettingsMenu) return;
 
@@ -2525,66 +2679,80 @@ void drawSettingsMenuOverlay() {
   radarCanvas.setTextSize(2); radarCanvas.setTextColor(TFT_YELLOW);
   radarCanvas.drawString("RADAR 360 SETTINGS", CX, 34);
 
-  const char* tabNames[3] = {"RADAR", "WEATHER", "SYSTEM"};
-  for (int i = 0; i < 3; i++) {
-    int tx = 26 + i * 145;
+  const char* tabNames[SET_TABS] = {"RADAR", "WEATHER", "DATA", "SYSTEM"};
+  for (int i = 0; i < SET_TABS; i++) {
+    int tx = 26 + i * 108;
     bool act = (settingsTab == i);
-    radarCanvas.fillRoundRect(tx, 52, 138, 34, 8, act ? radarCanvas.color565(18, 72, 42) : TFT_BLACK);
-    radarCanvas.drawRoundRect(tx, 52, 138, 34, 8, act ? greenBright : colWxBorder);
+    radarCanvas.fillRoundRect(tx, 52, 102, 34, 8, act ? radarCanvas.color565(18, 72, 42) : TFT_BLACK);
+    radarCanvas.drawRoundRect(tx, 52, 102, 34, 8, act ? greenBright : colWxBorder);
     radarCanvas.setTextSize(2); radarCanvas.setTextColor(act ? greenBright : TFT_LIGHTGREY);
-    radarCanvas.drawString(tabNames[i], tx + 69, 69);
+    radarCanvas.drawString(tabNames[i], tx + 51, 69);
   }
 
-  auto drawStepRow = [&](int y, const char* title, String val) {
+  static SetRow rows[SET_MAX_ROWS];
+  int n = buildSettingsRows(rows);
+  settingsMaxScroll = max(0, n * SET_ROW_H - SET_VIEW_H);
+  settingsScroll = constrain(settingsScroll, 0, settingsMaxScroll);
+
+  // Fit a value into a box: size 2 if it fits, otherwise size 1
+  auto fitSize = [&](const String &v, int w) {
+    radarCanvas.setTextSize(2);
+    if (radarCanvas.textWidth(v) > w) radarCanvas.setTextSize(1);
+  };
+
+  radarCanvas.setClipRect(20, SET_VIEW_Y, 440, SET_VIEW_H);
+  for (int i = 0; i < n; i++) {
+    int y = SET_VIEW_Y + i * SET_ROW_H - settingsScroll;
+    if (y + SET_ROW_H < SET_VIEW_Y || y > SET_VIEW_Y + SET_VIEW_H) continue;
+    SetRow &r = rows[i];
+    int cy = y + SET_ROW_H / 2;
+    radarCanvas.drawFastHLine(28, y + SET_ROW_H - 1, 424, colWxBorder);
+
+    if (r.type == ROW_ACTION) {
+      uint16_t bc = (r.id == S_DELREC && r.on) ? TFT_RED : colRiver;
+      radarCanvas.fillRoundRect(28, y + 5, 424, 40, 8, TFT_BLACK);
+      radarCanvas.drawRoundRect(28, y + 5, 424, 40, 8, bc);
+      radarCanvas.setTextDatum(middle_center); radarCanvas.setTextSize(2); radarCanvas.setTextColor(TFT_WHITE);
+      radarCanvas.drawString(r.label, CX, cy);
+      continue;
+    }
+    if (r.type == ROW_INFO) {
+      radarCanvas.setTextDatum(middle_center); radarCanvas.setTextColor(r.on ? TFT_YELLOW : colRiver);
+      fitSize(r.value, 420);
+      radarCanvas.drawString(r.value, CX, cy);
+      continue;
+    }
+
     radarCanvas.setTextDatum(middle_left); radarCanvas.setTextSize(2); radarCanvas.setTextColor(TFT_LIGHTGREY);
-    radarCanvas.drawString(title, 30, y + 22);
-    radarCanvas.fillRoundRect(205, y, 48, 44, 8, TFT_BLACK); radarCanvas.drawRoundRect(205, y, 48, 44, 8, colRiver);
-    radarCanvas.fillRoundRect(402, y, 48, 44, 8, TFT_BLACK); radarCanvas.drawRoundRect(402, y, 48, 44, 8, colRiver);
-    radarCanvas.setTextDatum(middle_center); radarCanvas.setTextColor(TFT_WHITE);
-    radarCanvas.drawString("<", 229, y + 22); radarCanvas.drawString(">", 426, y + 22);
-    radarCanvas.setTextColor(greenBright); radarCanvas.drawString(val, 327, y + 22);
-  };
+    radarCanvas.drawString(r.label, 32, cy);
 
-  auto drawToggleBtn = [&](int x, int y, int w, int h, String label, bool on) {
-    radarCanvas.fillRoundRect(x, y, w, h, 8, on ? radarCanvas.color565(18, 72, 42) : TFT_BLACK);
-    radarCanvas.drawRoundRect(x, y, w, h, 8, on ? greenBright : colWxBorder);
-    radarCanvas.setTextDatum(middle_center); radarCanvas.setTextSize(2);
-    radarCanvas.setTextColor(on ? greenBright : TFT_LIGHTGREY);
-    radarCanvas.drawString(label, x + w / 2, y + h / 2);
-  };
-
-  if (settingsTab == 0) {
-    drawStepRow(104, "Map Style", MAP_NAMES[constrain(cfg.mapStyle, 0, MAP_STYLE_COUNT - 1)]);
-    drawStepRow(162, "Radius", String((int)cfg.radiusKm) + " km");
-
-    drawToggleBtn(28,  226, 136, 46, cfg.unitDist == 1 ? "Dist: nm" : "Dist: km", true);
-    drawToggleBtn(172, 226, 136, 46, cfg.unitAlt  == 1 ? "Alt: ft"  : "Alt: m",   true);
-    drawToggleBtn(316, 226, 136, 46, cfg.unitSpeed== 1 ? "Spd: kt"  : "Spd: k/h", true);
-
-    drawToggleBtn(28,  286, 206, 46, "Map BG",    cfg.showMapBg);
-    drawToggleBtn(246, 286, 206, 46, "Scan Line", cfg.showScanLine);
-    drawToggleBtn(28,  342, 206, 46, "Callsign",  cfg.showCallsign);
-    drawToggleBtn(246, 342, 206, 46, "Alt / Spd", cfg.showAltitude);
+    if (r.type == ROW_STEP) {
+      radarCanvas.fillRoundRect(236, y + 5, 44, 40, 8, TFT_BLACK); radarCanvas.drawRoundRect(236, y + 5, 44, 40, 8, colRiver);
+      radarCanvas.fillRoundRect(404, y + 5, 44, 40, 8, TFT_BLACK); radarCanvas.drawRoundRect(404, y + 5, 44, 40, 8, colRiver);
+      radarCanvas.setTextDatum(middle_center); radarCanvas.setTextSize(2); radarCanvas.setTextColor(TFT_WHITE);
+      radarCanvas.drawString("<", 258, cy); radarCanvas.drawString(">", 426, cy);
+      radarCanvas.setTextColor(greenBright); fitSize(r.value, 116);
+      radarCanvas.drawString(r.value, 342, cy);
+    } else {   // ROW_CHOICE / ROW_TOGGLE: a pill on the right, tap anywhere on the row
+      bool on = r.on;
+      radarCanvas.fillRoundRect(330, y + 7, 118, 36, 18, on ? radarCanvas.color565(18, 72, 42) : TFT_BLACK);
+      radarCanvas.drawRoundRect(330, y + 7, 118, 36, 18, on ? greenBright : colWxBorder);
+      radarCanvas.setTextDatum(middle_center); radarCanvas.setTextColor(on ? greenBright : TFT_LIGHTGREY);
+      fitSize(r.value, 104);
+      radarCanvas.drawString(r.value, 389, cy);
+    }
   }
-  else if (settingsTab == 1) {
-    drawToggleBtn(28,  112, 206, 56, cfg.unitTemp == 0 ? "Temp: C" : "Temp: F", true);
-    drawToggleBtn(246, 112, 206, 56, cfg.unitPrecip == 0 ? "Precip: mm" : "Precip: in", true);
-    drawToggleBtn(28,  186, 424, 56, cfg.wxShowCards ? "Radar Weather Card: ON" : "Radar Weather Card: OFF", cfg.wxShowCards);
-    drawToggleBtn(28,  260, 424, 56, cfg.wxUseRadarLoc ? "Use Radar Location: ON" : "Use Radar Location: OFF", cfg.wxUseRadarLoc);
-  }
-  else {
-    drawStepRow(112, "Brightness", String(cfg.brightness) + " %");
+  radarCanvas.clearClipRect();
 
-    radarCanvas.fillRoundRect(28, 178, 424, 72, 10, TFT_BLACK);
-    radarCanvas.drawRoundRect(28, 178, 424, 72, 10, colWxBorder);
-    radarCanvas.setTextDatum(middle_center); radarCanvas.setTextSize(2);
-    radarCanvas.setTextColor(colRiver);    radarCanvas.drawString("FW v" + String(FW_VERSION) + " · " + cfg.ssid, CX, 200);
-    radarCanvas.setTextColor(TFT_YELLOW);  radarCanvas.drawString("http://" + WiFi.localIP().toString(), CX, 228);
-
-    drawToggleBtn(28,  274, 206, 54, "Wi-Fi AP Setup", false);
-    drawToggleBtn(246, 274, 206, 54, "Restart ESP32",  false);
-
-    drawStepRow(344, "Auto Info", cfg.autoInfoSec > 0 ? String(cfg.autoInfoSec) + " s" : String("OFF"));
+  // Scroll bar + fade hints when the list is longer than the window
+  if (settingsMaxScroll > 0) {
+    int total = n * SET_ROW_H;
+    int th = max(24, SET_VIEW_H * SET_VIEW_H / total);
+    int ty = SET_VIEW_Y + (SET_VIEW_H - th) * settingsScroll / settingsMaxScroll;
+    radarCanvas.fillRoundRect(456, SET_VIEW_Y, 5, SET_VIEW_H, 2, TFT_BLACK);
+    radarCanvas.fillRoundRect(456, ty, 5, th, 2, greenBright);
+    radarCanvas.setTextDatum(middle_center); radarCanvas.setTextSize(1); radarCanvas.setTextColor(greenDim);
+    if (settingsScroll < settingsMaxScroll) radarCanvas.drawString("drag up for more", CX, SET_VIEW_Y + SET_VIEW_H + 4);
   }
 
   radarCanvas.fillRoundRect(34, 408, 200, 44, 10, radarCanvas.color565(18, 92, 52));
@@ -2647,8 +2815,11 @@ void handleTap(int tx, int ty) {
 
   if (showSettingsMenu) {
     if (ty >= 50 && ty <= 88) {
-      for (int i = 0; i < 3; i++) {
-        if (tx >= 26 + i * 145 && tx <= 164 + i * 145) { settingsTab = i; return; }
+      for (int i = 0; i < SET_TABS; i++) {
+        if (tx >= 26 + i * 108 && tx <= 128 + i * 108) {
+          if (settingsTab != i) { settingsTab = i; settingsScroll = 0; confirmDelete = false; }
+          return;
+        }
       }
     }
     if (tx >= 34 && tx <= 234 && ty >= 408 && ty <= 452) {
@@ -2667,53 +2838,20 @@ void handleTap(int tx, int ty) {
       showSettingsMenu = false;
       return;
     }
-
-    if (settingsTab == 0) {
-      if (ty >= 104 && ty <= 148) {
-        if (tx >= 205 && tx <= 253) cfg.mapStyle = (cfg.mapStyle + MAP_STYLE_COUNT - 1) % MAP_STYLE_COUNT;
-        else if (tx >= 402 && tx <= 450) cfg.mapStyle = (cfg.mapStyle + 1) % MAP_STYLE_COUNT;
-      } else if (ty >= 162 && ty <= 206) {
-        // Radius steps: 5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200 km
-        static const float STEPS[] = {5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200};
-        const int N = sizeof(STEPS) / sizeof(STEPS[0]);
-        int cur = 0;
-        for (int k = 0; k < N; k++) if (cfg.radiusKm >= STEPS[k] - 0.5f) cur = k;
-        if (tx >= 205 && tx <= 253 && cur > 0) cfg.radiusKm = STEPS[cur - 1];
-        else if (tx >= 402 && tx <= 450 && cur < N - 1) cfg.radiusKm = STEPS[cur + 1];
-      } else if (ty >= 226 && ty <= 272) {
-        if (tx >= 28 && tx <= 164) cfg.unitDist = 1 - cfg.unitDist;
-        else if (tx >= 172 && tx <= 308) cfg.unitAlt = 1 - cfg.unitAlt;
-        else if (tx >= 316 && tx <= 452) cfg.unitSpeed = 1 - cfg.unitSpeed;
-      } else if (ty >= 286 && ty <= 332) {
-        if (tx >= 28 && tx <= 234) cfg.showMapBg = !cfg.showMapBg;
-        else if (tx >= 246 && tx <= 452) cfg.showScanLine = !cfg.showScanLine;
-      } else if (ty >= 342 && ty <= 388) {
-        if (tx >= 28 && tx <= 234) cfg.showCallsign = !cfg.showCallsign;
-        else if (tx >= 246 && tx <= 452) { cfg.showAltitude = !cfg.showAltitude; cfg.showSpeed = cfg.showAltitude; }
+    if (ty >= SET_VIEW_Y && ty < SET_VIEW_Y + SET_VIEW_H) {
+      static SetRow rows[SET_MAX_ROWS];
+      int n = buildSettingsRows(rows);
+      int i = (ty - SET_VIEW_Y + settingsScroll) / SET_ROW_H;
+      if (i < 0 || i >= n) return;
+      SetRow &r = rows[i];
+      if (r.type == ROW_INFO) return;
+      int dir = 0;
+      if (r.type == ROW_STEP) {
+        if (tx >= 226 && tx <= 290) dir = -1;
+        else if (tx >= 394 && tx <= 458) dir = 1;
+        else return;
       }
-    } else if (settingsTab == 1) {
-      if (ty >= 112 && ty <= 168) {
-        if (tx >= 28 && tx <= 234) cfg.unitTemp = 1 - cfg.unitTemp;
-        else if (tx >= 246 && tx <= 452) cfg.unitPrecip = 1 - cfg.unitPrecip;
-      } else if (ty >= 186 && ty <= 242) cfg.wxShowCards = !cfg.wxShowCards;
-      else if (ty >= 260 && ty <= 316) cfg.wxUseRadarLoc = !cfg.wxUseRadarLoc;
-    } else {
-      if (ty >= 112 && ty <= 156) {
-        if (tx >= 205 && tx <= 253) cfg.brightness = max(10, cfg.brightness - 10);
-        else if (tx >= 402 && tx <= 450) cfg.brightness = min(100, cfg.brightness + 10);
-        lcd.setBrightness(map(cfg.brightness, 10, 100, 25, 255));
-      } else if (ty >= 274 && ty <= 328) {
-        if (tx >= 28 && tx <= 234) runApSetupPortal();
-        else if (tx >= 246 && tx <= 452) ESP.restart();
-      } else if (ty >= 344 && ty <= 388) {
-        // Auto Info steps: OFF, 5, 8, 10, 15, 20, 30 seconds
-        static const int ASTEPS[] = {0, 5, 8, 10, 15, 20, 30};
-        const int AN = sizeof(ASTEPS) / sizeof(ASTEPS[0]);
-        int cur = 0;
-        for (int k = 0; k < AN; k++) if (cfg.autoInfoSec >= ASTEPS[k]) cur = k;
-        if (tx >= 205 && tx <= 253 && cur > 0) cfg.autoInfoSec = ASTEPS[cur - 1];
-        else if (tx >= 402 && tx <= 450 && cur < AN - 1) cfg.autoInfoSec = ASTEPS[cur + 1];
-      }
+      settingsRowChange(r.id, dir);
     }
     return;
   }
@@ -2768,6 +2906,7 @@ void handleTap(int tx, int ty) {
                                        : (tx >= 242 && tx <= 340 && ty >= 0 && ty <= 48);
   if (hitSetBtn) {
     settingsTab = cfg.viewMode;
+    settingsScroll = 0; confirmDelete = false;
     showSettingsMenu = true;
     return;
   }
@@ -3478,7 +3617,7 @@ void loop() {
   handleTouchInput();
   if (isZoomed() && gState == 0 && millis() - lastInteraction > 90000UL) { resetView(); startMapFetchBackground(); }
 
-  unsigned long interval = (cfg.viewMode == 0 && !showSettingsMenu && !showDetail) ? SWEEP_SPEED : 150;
+  unsigned long interval = (showSettingsMenu || (cfg.viewMode == 0 && !showDetail)) ? SWEEP_SPEED : 150;
   if (millis() - lastSweepUpdate > interval) {
     lastSweepUpdate = millis();
 
