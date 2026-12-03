@@ -1469,55 +1469,9 @@ void handleScreenshot() {
 // Workaround: the ESP32 GCC crashes optimizing this big function (lots of lambdas)
 #pragma GCC push_options
 #pragma GCC optimize ("O1")
-void setupWebServer() {
-  server.on("/", HTTP_GET, []() { server.send_P(200, "text/html", WEB_HTML); });
-  server.on("/screenshot.bmp", HTTP_GET, handleScreenshot);
-  server.on("/api/live", HTTP_POST, []() { startLiveSession(); server.send(200, "text/plain", "OK"); });
-  server.on("/api/rec_clear", HTTP_POST, []() { clearRecordings(); server.send(200, "text/plain", "OK"); });
-
-  server.on("/api/config", HTTP_GET, []() {
-    String j = "{";
-    j += "\"apMode\":" + String(isApMode ? "true" : "false") + ",";
-    j += "\"ip\":\"" + (isApMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString()) + "\",";
-    j += "\"fwVer\":\"" + String(FW_VERSION) + "\",";
-    j += "\"ssid\":\"" + cfg.ssid + "\",\"hostname\":\"" + cfg.hostname + "\",\"preset\":\"" + cfg.presetName + "\",";
-    j += "\"mapStyle\":" + String(cfg.mapStyle) + ",\"lat\":" + String(cfg.lat, 4) + ",\"lon\":" + String(cfg.lon, 4) + ",\"radiusKm\":" + String(cfg.radiusKm, 0) + ",";
-    j += "\"refreshSec\":" + String(cfg.refreshSec) + ",\"minAltFt\":" + String(cfg.minAltFt) + ",\"maxAltFt\":" + String(cfg.maxAltFt) + ",\"maxAc\":" + String(cfg.maxAc) + ",";
-    j += "\"unitDist\":" + String(cfg.unitDist) + ",\"unitAlt\":" + String(cfg.unitAlt) + ",\"unitSpeed\":" + String(cfg.unitSpeed) + ",\"viewMode\":" + String(cfg.viewMode) + ",";
-    j += "\"showMapBg\":" + String(cfg.showMapBg ? "true" : "false") + ",\"showScanLine\":" + String(cfg.showScanLine ? "true" : "false") + ",";
-    j += "\"showCallsign\":" + String(cfg.showCallsign ? "true" : "false") + ",\"showAltitude\":" + String(cfg.showAltitude ? "true" : "false") + ",";
-    j += "\"showHeading\":" + String(cfg.showHeading ? "true" : "false") + ",\"showSpeed\":" + String(cfg.showSpeed ? "true" : "false") + ",";
-    j += "\"showDistance\":" + String(cfg.showDistance ? "true" : "false") + ",\"showAcType\":" + String(cfg.showAcType ? "true" : "false") + ",";
-    j += "\"showVectors\":" + String(cfg.showVectors ? "true" : "false") + ",";
-    j += "\"wxUseRadarLoc\":" + String(cfg.wxUseRadarLoc ? "true" : "false") + ",\"wxLat\":" + String(cfg.wxLat, 4) + ",\"wxLon\":" + String(cfg.wxLon, 4) + ",";
-    j += "\"unitTemp\":" + String(cfg.unitTemp) + ",\"unitPrecip\":" + String(cfg.unitPrecip) + ",";
-    j += "\"wxShowCards\":" + String(cfg.wxShowCards ? "true" : "false") + ",\"wxFeelsLike\":" + String(cfg.wxFeelsLike ? "true" : "false") + ",";
-    j += "\"wxPrecip\":" + String(cfg.wxPrecip ? "true" : "false") + ",\"wxHumidity\":" + String(cfg.wxHumidity ? "true" : "false") + ",";
-    j += "\"wxWind\":" + String(cfg.wxWind ? "true" : "false") + ",\"wxPressure\":" + String(cfg.wxPressure ? "true" : "false") + ",";
-    j += "\"autoInfoSec\":" + String(cfg.autoInfoSec) + ",";
-    j += "\"dataMode\":" + String(cfg.dataMode) + ",\"liveMin\":" + String(cfg.liveMin) + ",\"prefetch\":" + String(cfg.prefetch ? "true" : "false") + ",";
-    j += "\"recordOn\":" + String(cfg.recordOn ? "true" : "false") + ",\"replayOn\":" + String(cfg.replayOn ? "true" : "false") + ",\"bgSampleMin\":" + String(cfg.bgSampleMin) + ",";
-    j += "\"brightness\":" + String(cfg.brightness) + "}";
-    server.send(200, "application/json", j);
-  });
-
-  server.on("/api/scan", HTTP_GET, []() {
-    int n = WiFi.scanNetworks();
-    String j = "[";
-    bool first = true;
-    for (int i = 0; i < n; i++) {
-      String s = WiFi.SSID(i);
-      if (s.length() == 0) continue;
-      if (!first) j += ",";
-      s.replace("\"", "");
-      j += "{\"ssid\":\"" + s + "\",\"rssi\":" + String(WiFi.RSSI(i)) + "}";
-      first = false;
-    }
-    j += "]";
-    server.send(200, "application/json", j);
-  });
-
-  server.on("/api/save", HTTP_POST, []() {
+// Saving settings from the web console. A named function (not a lambda) so the -O1 workaround
+// applies: the ESP32 GCC crashes (try_forward_edges) optimizing this code at -Os.
+void handleApiSave() {
     bool needReboot = false, mapChanged = false;
     double oldLat = cfg.lat, oldLon = cfg.lon;
     float  oldRad = cfg.radiusKm;
@@ -1602,7 +1556,57 @@ void setupWebServer() {
 
     server.send(200, "application/json", needReboot ? "{\"reboot\":true}" : "{\"reboot\":false}");
     if (needReboot || isApMode) { delay(1200); ESP.restart(); }
+}
+
+void setupWebServer() {
+  server.on("/", HTTP_GET, []() { server.send_P(200, "text/html", WEB_HTML); });
+  server.on("/screenshot.bmp", HTTP_GET, handleScreenshot);
+  server.on("/api/live", HTTP_POST, []() { startLiveSession(); server.send(200, "text/plain", "OK"); });
+  server.on("/api/rec_clear", HTTP_POST, []() { clearRecordings(); server.send(200, "text/plain", "OK"); });
+
+  server.on("/api/config", HTTP_GET, []() {
+    String j = "{";
+    j += "\"apMode\":" + String(isApMode ? "true" : "false") + ",";
+    j += "\"ip\":\"" + (isApMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString()) + "\",";
+    j += "\"fwVer\":\"" + String(FW_VERSION) + "\",";
+    j += "\"ssid\":\"" + cfg.ssid + "\",\"hostname\":\"" + cfg.hostname + "\",\"preset\":\"" + cfg.presetName + "\",";
+    j += "\"mapStyle\":" + String(cfg.mapStyle) + ",\"lat\":" + String(cfg.lat, 4) + ",\"lon\":" + String(cfg.lon, 4) + ",\"radiusKm\":" + String(cfg.radiusKm, 0) + ",";
+    j += "\"refreshSec\":" + String(cfg.refreshSec) + ",\"minAltFt\":" + String(cfg.minAltFt) + ",\"maxAltFt\":" + String(cfg.maxAltFt) + ",\"maxAc\":" + String(cfg.maxAc) + ",";
+    j += "\"unitDist\":" + String(cfg.unitDist) + ",\"unitAlt\":" + String(cfg.unitAlt) + ",\"unitSpeed\":" + String(cfg.unitSpeed) + ",\"viewMode\":" + String(cfg.viewMode) + ",";
+    j += "\"showMapBg\":" + String(cfg.showMapBg ? "true" : "false") + ",\"showScanLine\":" + String(cfg.showScanLine ? "true" : "false") + ",";
+    j += "\"showCallsign\":" + String(cfg.showCallsign ? "true" : "false") + ",\"showAltitude\":" + String(cfg.showAltitude ? "true" : "false") + ",";
+    j += "\"showHeading\":" + String(cfg.showHeading ? "true" : "false") + ",\"showSpeed\":" + String(cfg.showSpeed ? "true" : "false") + ",";
+    j += "\"showDistance\":" + String(cfg.showDistance ? "true" : "false") + ",\"showAcType\":" + String(cfg.showAcType ? "true" : "false") + ",";
+    j += "\"showVectors\":" + String(cfg.showVectors ? "true" : "false") + ",";
+    j += "\"wxUseRadarLoc\":" + String(cfg.wxUseRadarLoc ? "true" : "false") + ",\"wxLat\":" + String(cfg.wxLat, 4) + ",\"wxLon\":" + String(cfg.wxLon, 4) + ",";
+    j += "\"unitTemp\":" + String(cfg.unitTemp) + ",\"unitPrecip\":" + String(cfg.unitPrecip) + ",";
+    j += "\"wxShowCards\":" + String(cfg.wxShowCards ? "true" : "false") + ",\"wxFeelsLike\":" + String(cfg.wxFeelsLike ? "true" : "false") + ",";
+    j += "\"wxPrecip\":" + String(cfg.wxPrecip ? "true" : "false") + ",\"wxHumidity\":" + String(cfg.wxHumidity ? "true" : "false") + ",";
+    j += "\"wxWind\":" + String(cfg.wxWind ? "true" : "false") + ",\"wxPressure\":" + String(cfg.wxPressure ? "true" : "false") + ",";
+    j += "\"autoInfoSec\":" + String(cfg.autoInfoSec) + ",";
+    j += "\"dataMode\":" + String(cfg.dataMode) + ",\"liveMin\":" + String(cfg.liveMin) + ",\"prefetch\":" + String(cfg.prefetch ? "true" : "false") + ",";
+    j += "\"recordOn\":" + String(cfg.recordOn ? "true" : "false") + ",\"replayOn\":" + String(cfg.replayOn ? "true" : "false") + ",\"bgSampleMin\":" + String(cfg.bgSampleMin) + ",";
+    j += "\"brightness\":" + String(cfg.brightness) + "}";
+    server.send(200, "application/json", j);
   });
+
+  server.on("/api/scan", HTTP_GET, []() {
+    int n = WiFi.scanNetworks();
+    String j = "[";
+    bool first = true;
+    for (int i = 0; i < n; i++) {
+      String s = WiFi.SSID(i);
+      if (s.length() == 0) continue;
+      if (!first) j += ",";
+      s.replace("\"", "");
+      j += "{\"ssid\":\"" + s + "\",\"rssi\":" + String(WiFi.RSSI(i)) + "}";
+      first = false;
+    }
+    j += "]";
+    server.send(200, "application/json", j);
+  });
+
+  server.on("/api/save", HTTP_POST, handleApiSave);
 
   // OTA API 라우트
   server.on("/api/ota_check", HTTP_GET, []() {
