@@ -56,7 +56,7 @@
 // ==========================================
 // 0. OTA 버전 관리 설정
 // ==========================================
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.2.0"
 #define MAP_STYLE_COUNT 4
 #define RADAR_UA "Radar360/" FW_VERSION " (+https://github.com/crumhorn/Radar-360)"
 // Update check points at this fork (crumhorn/Radar-360), not the original kojang07 repo
