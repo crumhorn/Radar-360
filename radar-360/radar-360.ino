@@ -448,6 +448,8 @@ uint16_t colSeaBg, colRiver, colAirport, colCardBg, colWxPanel, colWxBorder;
 void startAircraftFetchBackground();
 void startWeatherFetchBackground();
 void clearRecordings();
+void handleTap(int tx, int ty);
+int nearestPlaneIndex();
 void startMapFetchBackground();
 void runApSetupPortal();
 
@@ -1464,6 +1466,9 @@ void handleScreenshot() {
   free(px); free(out);
 }
 
+// Workaround: the ESP32 GCC crashes optimizing this big function (lots of lambdas)
+#pragma GCC push_options
+#pragma GCC optimize ("O1")
 void setupWebServer() {
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html", WEB_HTML); });
   server.on("/screenshot.bmp", HTTP_GET, handleScreenshot);
@@ -1490,7 +1495,7 @@ void setupWebServer() {
     j += "\"wxPrecip\":" + String(cfg.wxPrecip ? "true" : "false") + ",\"wxHumidity\":" + String(cfg.wxHumidity ? "true" : "false") + ",";
     j += "\"wxWind\":" + String(cfg.wxWind ? "true" : "false") + ",\"wxPressure\":" + String(cfg.wxPressure ? "true" : "false") + ",";
     j += "\"autoInfoSec\":" + String(cfg.autoInfoSec) + ",";
-    j += "\"dataMode\":" + String(cfg.dataMode) + ",\"liveMin\":" + String(cfg.liveMin) + ,\"prefetch\":" + String(cfg.prefetch ? "true" : "false") + ",";
+    j += "\"dataMode\":" + String(cfg.dataMode) + ",\"liveMin\":" + String(cfg.liveMin) + ",\"prefetch\":" + String(cfg.prefetch ? "true" : "false") + ",";
     j += "\"recordOn\":" + String(cfg.recordOn ? "true" : "false") + ",\"replayOn\":" + String(cfg.replayOn ? "true" : "false") + ",\"bgSampleMin\":" + String(cfg.bgSampleMin) + ",";
     j += "\"brightness\":" + String(cfg.brightness) + "}";
     server.send(200, "application/json", j);
@@ -1645,6 +1650,8 @@ void setupWebServer() {
   });
   server.begin();
 }
+
+#pragma GCC pop_options
 
 void runApSetupPortal() {
   isApMode = true;
