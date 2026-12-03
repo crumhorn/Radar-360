@@ -2912,15 +2912,15 @@ void drawRadarFrameToCanvas() {
     return String((int)roundf(v)) + u;
   };
   for (int i = 1; i <= 3; i++) radarCanvas.drawString(fmtDist((dispRangeKm / 4.0f) * i), hx + 22, hy - step * i - 7);
-  // Outer ring = your radius limit
-  radarCanvas.setTextDatum(middle_right); radarCanvas.setTextSize(2);
-  radarCanvas.setTextColor(greenBright, TFT_BLACK);
-  radarCanvas.drawString(fmtDist(dispRangeKm), hx + outerPx - 14, hy - 12);
-  radarCanvas.setTextSize(1);
   if (!zoomedNow) for (int a = 0; a < 360; a += 5) canvasCorrectedRadialLine(a, R - (a % 10 == 0 ? 10 : 5), R, greenBright);
 
+  // Draw far planes first and the nearest plane last, so the highlighted plane's
+  // icon and label are always on top when planes overlap.
   int nearestIdx = nearestPlaneIndex();
-  for (int i = 0; i < planeCount; i++) {
+  for (int k = planeCount - 1; k >= -1; k--) {
+    int i = (k >= 0) ? k : nearestIdx;
+    if (i < 0) continue;
+    if (k >= 0 && i == nearestIdx) continue;
     if (!planes[i].valid) continue;
     float ageAngle = cfg.showScanLine ? angleDiffBehindSweep(sweepAngle, planes[i].bearingDeg) : 0;
     if (cfg.showScanLine && ageAngle > 320) continue;
@@ -2964,6 +2964,19 @@ void drawRadarFrameToCanvas() {
       if (cfg.showDistance) l3 += (cfg.unitDist == 1) ? String(planes[i].distanceKm / 1.852f, 1) + "nm" : String(planes[i].distanceKm, 0) + "km";
       if (l3.length() > 0) { radarCanvas.setTextColor(colRiver, TFT_BLACK); radarCanvas.drawString(l3, x + 13, ly); }
     }
+  }
+
+  // Outer ring = your radius limit. Drawn after the planes so plane labels can't cover it.
+  {
+    String rl = fmtDist(dispRangeKm);
+    radarCanvas.setTextSize(2);
+    int tw = radarCanvas.textWidth(rl), th = radarCanvas.fontHeight();
+    int rx = hx + outerPx - 14, ry = hy - 12;      // right edge of the label, vertical centre
+    radarCanvas.fillRect(rx - tw - 3, ry - th / 2 - 2, tw + 6, th + 4, TFT_BLACK);
+    radarCanvas.drawRect(rx - tw - 3, ry - th / 2 - 2, tw + 6, th + 4, greenDim);
+    radarCanvas.setTextDatum(middle_right); radarCanvas.setTextColor(greenBright, TFT_BLACK);
+    radarCanvas.drawString(rl, rx, ry);
+    radarCanvas.setTextSize(1);
   }
 
   radarCanvas.fillRect(6, 6, 112, 42, TFT_BLACK);
