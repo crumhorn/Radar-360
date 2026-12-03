@@ -128,8 +128,10 @@ struct RadarConfig {
   // Auto-show the details page when a new plane becomes the nearest (0 = off)
   int    autoInfoSec   = 8;
 
-  // Aircraft data: 0 = live on demand (tap LIVE for a session), 1 = always live
+  // Aircraft data: 0 = live on demand (tap LIVE for a session), 1 = always live,
+  //                2 = local receiver (readsb / dump1090 / tar1090 aircraft.json on your network)
   int    dataMode      = 0;
+  String localUrl      = "";    // e.g. http://192.168.1.50/tar1090/data/aircraft.json
   int    liveMin       = 30;    // length of a live session in minutes
   bool   prefetch      = false; // look up route/photo of the 3 nearest planes in advance
 
@@ -420,11 +422,12 @@ unsigned long lastApiFetchTime = 0;
 
 // ---- Live sessions: fetch aircraft only while a session runs (or always, in "always live" mode)
 const int LIVE_REFRESH_SEC = 5;        // update interval during a live session
+const int LOCAL_REFRESH_SEC = 2;       // update interval from a local receiver (no API limits)
 unsigned long liveUntil = 0;           // millis() when the current session ends (0 = none)
 volatile int apiFailStreak = 0;        // consecutive failed fetches -> back off
 bool liveJustStarted = false;          // clear replayed planes when a session starts
 bool isLive() {
-  return cfg.dataMode == 1 || (liveUntil != 0 && (long)(liveUntil - millis()) > 0);
+  return cfg.dataMode >= 1 || (liveUntil != 0 && (long)(liveUntil - millis()) > 0);
 }
 void startLiveSession() {
   liveUntil = millis() + (unsigned long)cfg.liveMin * 60000UL;
@@ -434,7 +437,7 @@ void startLiveSession() {
   lastApiFetchTime = millis() - 3600000UL;   // fetch right away
 }
 unsigned long fetchIntervalMs() {
-  unsigned long base = (cfg.dataMode == 1 ? cfg.refreshSec : LIVE_REFRESH_SEC) * 1000UL;
+  unsigned long base = (cfg.dataMode == 2 ? LOCAL_REFRESH_SEC : cfg.dataMode == 1 ? cfg.refreshSec : LIVE_REFRESH_SEC) * 1000UL;
   int shift = min((int)apiFailStreak, 6);      // 2x, 4x ... after failures, max 5 minutes
   return min(base << shift, 300000UL);
 }
@@ -505,7 +508,8 @@ void loadConfig() {
   cfg.tzLabel       = preferences.getString("tzLbl", HOME_TZ_LABEL);
   cfg.brightness    = preferences.getInt("brt", 85);
   cfg.autoInfoSec   = constrain(preferences.getInt("autoInf", 8), 0, 60);
-  cfg.dataMode      = constrain(preferences.getInt("dataM", 0), 0, 1);
+  cfg.dataMode      = constrain(preferences.getInt("dataM", 0), 0, 2);
+  cfg.localUrl      = preferences.getString("locUrl", "");
   cfg.liveMin       = constrain(preferences.getInt("liveMin", 30), 5, 120);
   cfg.prefetch      = preferences.getBool("pref", false);
   cfg.recordOn      = preferences.getBool("recOn", true);
@@ -575,6 +579,7 @@ void saveConfig() {
   preferences.putInt("brt", cfg.brightness);
   preferences.putInt("autoInf", cfg.autoInfoSec);
   preferences.putInt("dataM", cfg.dataMode);
+  preferences.putString("locUrl", cfg.localUrl);
   preferences.putInt("liveMin", cfg.liveMin);
   preferences.putBool("pref", cfg.prefetch);
   preferences.putBool("recOn", cfg.recordOn);
@@ -650,7 +655,7 @@ bool downloadAndDrawTile(WiFiClientSecure &client, const String &url, int drawX,
   http.setConnectTimeout(6000);
   http.setTimeout(8000);
   http.setReuse(false);
-  http.addHeader("User-Agent", "Mozilla/5.0");
+  http.setUserAgent(RADAR_UA);
 
   bool ok = false;
   if (http.begin(client, url)) {
@@ -690,6 +695,7 @@ String getRainViewerPath(WiFiClientSecure &client) {
   HTTPClient http;
   http.setConnectTimeout(5000);
   http.setTimeout(6000);
+  http.setUserAgent(RADAR_UA);
   String path = "";
   if (http.begin(client, "https://api.rainviewer.com/public/weather-maps.json")) {
     if (http.GET() == 200) {
@@ -1049,7 +1055,9 @@ const char WEB_HTML[] PROGMEM = R"rawliteral(
           <select id="dataMode" name="dataMode">
             <option value="0">Live on demand (tap LIVE on the screen)</option>
             <option value="1">Always live</option>
+            <option value="2">Local receiver (your own antenna)</option>
           </select></div>
+        <div class="field"><label>Local receiver address of aircraft.json</label><input type="text" id="localUrl" name="localUrl" placeholder="e.g. 192.168.1.50/tar1090/data/aircraft.json"></div>
         <div class="field"><label>Live session length</label>
           <select id="liveMin" name="liveMin">
             <option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option>
@@ -1329,7 +1337,7 @@ async function loadState() {
   document.getElementById('ipPreview').innerText = d.ip;
   document.getElementById('fwCur').innerText = d.fwVer || '-';
   ['ssid','hostname','preset','mapStyle','lat','lon','radiusKm','refreshSec','minAltFt','maxAltFt','maxAc',
-   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec','dataMode','liveMin','bgSampleMin']
+   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec','dataMode','liveMin','bgSampleMin','localUrl']
     .forEach(k => { if (document.getElementById(k)) document.getElementById(k).value = d[k]; });
   syncViewMode(String(d.viewMode));
   document.getElementById('hostPreview').innerText = d.hostname;
@@ -1382,7 +1390,7 @@ async function saveAll(e) {
   document.getElementById('wxLat').disabled = false; document.getElementById('wxLon').disabled = false;
   const params = new URLSearchParams();
   ['ssid','pass','hostname','preset','mapStyle','lat','lon','radiusKm','refreshSec','minAltFt','maxAltFt','maxAc',
-   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec','dataMode','liveMin','bgSampleMin']
+   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec','dataMode','liveMin','bgSampleMin','localUrl']
     .forEach(k => { const el = document.getElementById(k); if (el) params.append(k, el.value); });
   CHKS.forEach(k => { const el = document.getElementById(k); if (el) params.append(k, el.checked ? '1' : '0'); });
   toggleWxLoc();
@@ -1533,7 +1541,12 @@ void handleApiSave() {
     cfg.wxPressure    = (server.arg("wxPressure") == "1");
     if (server.hasArg("brightness")) cfg.brightness = constrain(server.arg("brightness").toInt(), 10, 100);
     if (server.hasArg("autoInfoSec")) cfg.autoInfoSec = constrain(server.arg("autoInfoSec").toInt(), 0, 60);
-    if (server.hasArg("dataMode")) cfg.dataMode = constrain(server.arg("dataMode").toInt(), 0, 1);
+    if (server.hasArg("dataMode")) cfg.dataMode = constrain(server.arg("dataMode").toInt(), 0, 2);
+    if (server.hasArg("localUrl")) {
+      cfg.localUrl = server.arg("localUrl"); cfg.localUrl.trim();
+      if (cfg.localUrl.length() > 0 && !cfg.localUrl.startsWith("http")) cfg.localUrl = "http://" + cfg.localUrl;
+      apiFailStreak = 0;
+    }
     if (server.hasArg("liveMin"))  cfg.liveMin  = constrain(server.arg("liveMin").toInt(), 5, 120);
     if (server.hasArg("prefetch")) cfg.prefetch = (server.arg("prefetch") == "1");
     if (server.hasArg("recordOn")) cfg.recordOn = (server.arg("recordOn") == "1");
@@ -1584,6 +1597,7 @@ void setupWebServer() {
     j += "\"wxPrecip\":" + String(cfg.wxPrecip ? "true" : "false") + ",\"wxHumidity\":" + String(cfg.wxHumidity ? "true" : "false") + ",";
     j += "\"wxWind\":" + String(cfg.wxWind ? "true" : "false") + ",\"wxPressure\":" + String(cfg.wxPressure ? "true" : "false") + ",";
     j += "\"autoInfoSec\":" + String(cfg.autoInfoSec) + ",";
+    j += "\"localUrl\":\"" + cfg.localUrl + "\",";
     j += "\"dataMode\":" + String(cfg.dataMode) + ",\"liveMin\":" + String(cfg.liveMin) + ",\"prefetch\":" + String(cfg.prefetch ? "true" : "false") + ",";
     j += "\"recordOn\":" + String(cfg.recordOn ? "true" : "false") + ",\"replayOn\":" + String(cfg.replayOn ? "true" : "false") + ",\"bgSampleMin\":" + String(cfg.bgSampleMin) + ",";
     j += "\"brightness\":" + String(cfg.brightness) + "}";
@@ -1701,6 +1715,7 @@ void fetchWeatherData() {
 
   WiFiClientSecure client; client.setInsecure(); client.setTimeout(12);
   HTTPClient http; http.setConnectTimeout(8000); http.setTimeout(12000);
+  http.setUserAgent(RADAR_UA);
   if (!http.begin(client, url)) return;
 
   if (http.GET() == 200) {
@@ -1802,14 +1817,18 @@ void canvasCorrectedRadialLine(int angleDeg, int r1, int r2, uint16_t col) {
 }
 
 bool tryFetchFromUrl(const String &url, const char* serverTag) {
-  WiFiClientSecure client; client.setInsecure(); client.setTimeout(15);
+  // https:// for the online services, plain http:// for a local receiver
+  WiFiClientSecure sclient; sclient.setInsecure(); sclient.setTimeout(15);
+  WiFiClient pclient; pclient.setTimeout(15);
+  bool secure = url.startsWith("https://");
   HTTPClient http;
   http.setConnectTimeout(10000); http.setTimeout(15000); http.setReuse(false);
-  http.addHeader("User-Agent", RADAR_UA);
+
+  bool begun = secure ? http.begin(sclient, url) : http.begin(pclient, url);
+  if (!begun) { apiStatusMsg = "BEGIN ERR"; return false; }
+  http.setUserAgent(RADAR_UA);
   http.addHeader("Accept", "application/json");
   http.addHeader("Accept-Encoding", "identity");
-
-  if (!http.begin(client, url)) { apiStatusMsg = "BEGIN ERR"; return false; }
   int code = http.GET();
   if (code != 200) { apiStatusMsg = "HTTP " + String(code); http.end(); return false; }
   String payload = http.getString(); http.end();
@@ -1876,6 +1895,13 @@ bool tryFetchFromUrl(const String &url, const char* serverTag) {
 
 void fetchAircraftData() {
   if (WiFi.status() != WL_CONNECTED) { apiStatusMsg = "NO WIFI"; pendingApiOk = false; pendingPlaneCount = 0; pendingDataReady = true; return; }
+  if (cfg.dataMode == 2) {          // local receiver only: no online services at all
+    if (cfg.localUrl.length() < 8) { apiStatusMsg = "NO URL"; apiFailStreak = apiFailStreak + 1; pendingApiOk = false; pendingDataReady = true; return; }
+    if (tryFetchFromUrl(cfg.localUrl, "local")) { apiFailStreak = 0; return; }
+    apiFailStreak = apiFailStreak + 1;
+    pendingApiOk = false; pendingDataReady = true;
+    return;
+  }
   float rangeLim = cfg.radiusKm;
   int apiRadiusNm = max(10, (int)roundf(rangeLim / 1.852f));
   String path = String(cfg.lat, 4) + "/" + String(cfg.lon, 4) + "/" + String(apiRadiusNm);
@@ -1936,7 +1962,7 @@ String fitText(String s, int maxChars) {
 String httpGetString(const String &url, int &code) {
   WiFiClientSecure client; client.setInsecure(); client.setTimeout(10);
   HTTPClient http; http.setConnectTimeout(8000); http.setTimeout(10000);
-  http.addHeader("User-Agent", RADAR_UA);
+  http.setUserAgent(RADAR_UA);
   code = -1;
   String body = "";
   if (!http.begin(client, url)) return body;
@@ -1956,7 +1982,7 @@ uint8_t* httpGetBytes(const String &url, int &outLen, int maxLen, uint32_t cance
   if (https) { sclient.setInsecure(); sclient.setTimeout(10); }
   HTTPClient http; http.setConnectTimeout(8000); http.setTimeout(10000);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.addHeader("User-Agent", "Mozilla/5.0");
+  http.setUserAgent(RADAR_UA);
   bool ok = https ? http.begin(sclient, url) : http.begin(pclient, url);
   if (!ok) return nullptr;
   if (http.GET() != 200) { http.end(); return nullptr; }
@@ -2609,13 +2635,15 @@ int buildSettingsRows(SetRow* r) {
     tog(S_WIND, "Wind", cfg.wxWind);
     tog(S_PRES, "Pressure", cfg.wxPressure);
   } else if (settingsTab == 2) {
-    choice(S_DMODE, "Aircraft data", cfg.dataMode == 0 ? "ON DEMAND" : "ALWAYS");
+    choice(S_DMODE, "Aircraft data", cfg.dataMode == 0 ? "ON DEMAND" : cfg.dataMode == 1 ? "ALWAYS" : "LOCAL");
     step(S_LIVEMIN, "Session length", String(cfg.liveMin) + " min");
     step(S_REFRESH, "Always-live rate", String(cfg.refreshSec) + " s");
     step(S_AUTOINFO, "Auto Info", cfg.autoInfoSec > 0 ? String(cfg.autoInfoSec) + " s" : String("OFF"));
     tog(S_PREF, "Prefetch 3", cfg.prefetch);
     tog(S_REC, "Record live", cfg.recordOn);
     tog(S_REPLAY, "Replay", cfg.replayOn);
+    if (cfg.dataMode == 2)
+      add(ROW_INFO, S_NONE, "", cfg.localUrl.length() ? cfg.localUrl : String("Set the receiver URL in the web console"), cfg.localUrl.length() == 0);
     step(S_BG, "Bg sample", cfg.bgSampleMin > 0 ? String(cfg.bgSampleMin) + " min" : String("OFF"));
     const char* dl = (millis() - recDeletedAt < 3000 && recDeletedAt) ? "Recordings deleted"
                    : confirmDelete ? "Tap again to delete" : "Delete recordings";
@@ -2659,7 +2687,7 @@ void settingsRowChange(uint8_t id, int dir) {
     case S_HUM:     cfg.wxHumidity = !cfg.wxHumidity; break;
     case S_WIND:    cfg.wxWind = !cfg.wxWind; break;
     case S_PRES:    cfg.wxPressure = !cfg.wxPressure; break;
-    case S_DMODE:   cfg.dataMode = 1 - cfg.dataMode; break;
+    case S_DMODE:   cfg.dataMode = (cfg.dataMode + 1) % 3; apiFailStreak = 0; break;
     case S_LIVEMIN: cfg.liveMin = stepList(cfg.liveMin, L_LIVEMIN, LN(L_LIVEMIN), dir); break;
     case S_REFRESH: cfg.refreshSec = stepList(cfg.refreshSec, L_REFRESH, LN(L_REFRESH), dir); break;
     case S_AUTOINFO:cfg.autoInfoSec = stepList(cfg.autoInfoSec, L_AUTO, LN(L_AUTO), dir); break;
@@ -3450,7 +3478,7 @@ void drawRadarFrameToCanvas() {
     radarCanvas.setTextColor(TFT_YELLOW); radarCanvas.drawString("TAP FOR", 10, 8);
     radarCanvas.drawString("LIVE", 10, 28);
   } else if (apiOk) {
-    String l1 = "ADS-B";
+    String l1 = (cfg.dataMode == 2) ? "LOCAL" : "ADS-B";
     if (cfg.dataMode == 0) {
       long rem = (long)(liveUntil - millis()) / 1000;
       l1 = "LIVE " + (rem >= 60 ? String(rem / 60) + "m" : String(max(rem, 0L)) + "s");

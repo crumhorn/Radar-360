@@ -71,8 +71,17 @@ Real screenshots taken from the device with the built-in screenshot download.
 * One session is about 360 requests, instead of roughly 8,600 a day when polling every 10 seconds nonstop. A session starts automatically after power-on.
 * Prefer the old behaviour? Set **Aircraft data → Always live** in the web console's Radar tab.
 * If all three services fail, the screen waits longer before each retry (up to 5 minutes) instead of hammering them.
-* Requests identify themselves as `Radar360/<version>` with a link to this repo.
+* Requests identify themselves as `Radar360/<version>` with a link to this repo (map tiles, weather and photos too).
 * Looking up routes and photos for the 3 nearest planes in advance is now **off by default** (details load when you tap). Turn it on in the web console for faster taps.
+
+### Local receiver (your own antenna)
+* If you run your own ADS-B receiver (an RTL-SDR stick with **readsb**, **dump1090-fa** or **tar1090**, e.g. on a Raspberry Pi), the screen can read planes straight from it over your Wi-Fi: no online services, no request limits, updates every 2 seconds.
+* In the web console's Radar tab set **Aircraft data → Local receiver** and enter the address of its `aircraft.json`, for example:
+  * tar1090 / readsb: `192.168.1.50/tar1090/data/aircraft.json`
+  * dump1090-fa: `192.168.1.50/dump1090-fa/data/aircraft.json`
+  * readsb's own web server: `192.168.1.50:8080/data/aircraft.json`
+* Use the receiver's IP address (`.local` names may not resolve on the ESP32). The top-left box shows `LOCAL` and the plane count. Recording and replay keep working.
+* Aircraft type and registration only appear if your receiver adds them (readsb with its aircraft database does). Routes and photos still come from adsbdb when you tap a plane.
 
 ### Recording & replay between sessions
 * During live sessions the screen saves a snapshot of the planes **every 30 seconds** to its own flash (the unused FAT partition, about 3.4 MB for a full day, one file per hour).
