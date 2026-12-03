@@ -8,6 +8,27 @@ You can change the airport, map and display options from the **touchscreen** or 
 
 ---
 
+## 📸 Screenshots
+
+Real screenshots taken from the device with the built-in screenshot download.
+
+<table>
+  <tr>
+    <td align="center"><img src="images/radar-dark-map.jpg" width="320" alt="Flight radar on the dark map"><br><sub>Flight radar on the dark map, with the nearest plane highlighted</sub></td>
+    <td align="center"><img src="images/radar-road-map.jpg" width="320" alt="Flight radar on the road map"><br><sub>The same view on the Google road map</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="images/plane-details.jpg" width="320" alt="Plane details page"><br><sub>Tap a plane: photo, airline, aircraft and route with full airport names</sub></td>
+    <td align="center"><img src="images/pinch-zoom.jpg" width="320" alt="Pinch-to-zoom on Zurich airport"><br><sub>Pinch-to-zoom (11×) on the planes at Zurich airport</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="images/radar-sweep.jpg" width="320" alt="Radar sweep"><br><sub>The radar sweep with 5 km rings</sub></td>
+    <td></td>
+  </tr>
+</table>
+
+---
+
 ## 🆕 What's new in this fork
 
 ### English everywhere
@@ -50,6 +71,11 @@ You can change the airport, map and display options from the **touchscreen** or 
 * A yellow **HOME** button appears while zoomed. Tap it to return to the normal view. The screen also returns there on its own after 90 seconds without touch.
 * Taps now register when you lift your finger, so the screen can tell a tap from a drag. Holding a button no longer repeats it.
 
+### Screenshots from the device
+* The web console has a **Download screenshot of the real screen** button, or open `http://radar.local/screenshot.bmp` directly.
+* It saves exactly what the display shows (480×480 BMP), on any screen. The display pauses for a few seconds while it's sent.
+* The screenshots above were taken this way.
+
 ### Build fixes
 * Works around a GCC internal compiler error in `drawRadarFrameToCanvas` by compiling that function with `-O1`. If you still get the crash, search for `optimize ("O1")` and change it to `"O0"`.
 * Renamed an internal variable that clashed with ArduinoJson.
@@ -77,7 +103,8 @@ You can change the airport, map and display options from the **touchscreen** or 
 ### 4. 🌐 Web console with live 480×480 preview
 * **Setup hotspot:** if Wi-Fi isn't set up, or can't connect within 15 seconds, the screen opens a `RADAR-360-Setup` hotspot at `http://192.168.4.1`.
 * **Address and IP:** once connected, the radar screen and the web console's `Network` tab show **`http://radar.local`** and the device's IP address. If `radar.local` doesn't work on your network, use the IP address.
-* **LCD live preview:** a 480×480 canvas at the top of the web console shows what the screen will look like before you save.
+* **Settings preview:** a 480×480 canvas at the top of the web console shows a simulated view of your settings before you save.
+* **Screenshot download:** saves what the real display is showing (see above).
 
 ### 5. 🔄 Wireless firmware updates (GitHub OTA / local `.bin`)
 * **GitHub OTA:** in the web console's `System` tab, **Check GitHub → Update Now** installs the latest firmware from GitHub Releases.
