@@ -56,6 +56,7 @@ Real screenshots taken from the device with the built-in screenshot download.
   * **FROM** and **TO** with full airport names, city and country (e.g. `London Heathrow Airport, London, United Kingdom (LHR)`)
   * Live height, distance and speed, still updating while the page is open
 * Tap anywhere to go back to the radar.
+* **Auto Info:** when a different plane becomes the nearest, its details page opens on its own for a few seconds, then the radar comes back. Set it to Off, 5, 8, 10, 15, 20 or 30 seconds under **SET → SYSTEM → Auto Info** or in the web console's Radar tab (default 8 s). It won't interrupt while someone is touching the screen, zoomed in or in a menu, and each plane pops up at most once every 10 minutes.
 * Route, aircraft and photo data come from [adsbdb](https://www.adsbdb.com/). Photos are hosted on [airport-data.com](https://www.airport-data.com/).
 * **Fast loading:** the three nearest planes are looked up in the background and cached (up to 12 planes), so their details appear almost instantly. A small thumbnail is shown first and swapped for the full-size photo when it arrives.
 

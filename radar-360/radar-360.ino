@@ -120,6 +120,9 @@ struct RadarConfig {
   // System & OTA
   int    brightness    = 85;
   bool   autoOtaCheck  = false;
+
+  // Auto-show the details page when a new plane becomes the nearest (0 = off)
+  int    autoInfoSec   = 8;
 };
 
 struct WeatherData {
@@ -463,6 +466,7 @@ void loadConfig() {
   cfg.tzPosix       = preferences.getString("tzPos", HOME_TZ);
   cfg.tzLabel       = preferences.getString("tzLbl", HOME_TZ_LABEL);
   cfg.brightness    = preferences.getInt("brt", 85);
+  cfg.autoInfoSec   = constrain(preferences.getInt("autoInf", 8), 0, 60);
   cfg.autoOtaCheck  = preferences.getBool("autoOta", false);
   preferences.end();
 }
@@ -525,6 +529,7 @@ void saveConfig() {
   preferences.putString("tzPos", cfg.tzPosix);
   preferences.putString("tzLbl", cfg.tzLabel);
   preferences.putInt("brt", cfg.brightness);
+  preferences.putInt("autoInf", cfg.autoInfoSec);
   preferences.putBool("autoOta", cfg.autoOtaCheck);
   preferences.end();
 }
@@ -1008,6 +1013,15 @@ const char WEB_HTML[] PROGMEM = R"rawliteral(
         <label class="chk"><input type="checkbox" id="showAcType" name="showAcType"> Aircraft type</label>
         <label class="chk"><input type="checkbox" id="showVectors" name="showVectors"> Heading vectors</label>
       </div>
+      <div class="field" style="margin-top:14px;">
+        <label>Auto-show details of a new nearest plane</label>
+        <select id="autoInfoSec" name="autoInfoSec">
+          <option value="0">Off</option><option value="5">5 seconds</option><option value="8">8 seconds</option>
+          <option value="10">10 seconds</option><option value="15">15 seconds</option><option value="20">20 seconds</option>
+          <option value="30">30 seconds</option>
+        </select>
+        <div class="hint">When a different plane becomes the nearest, its details page opens for this long, then the radar comes back. Tap to close it sooner.</div>
+      </div>
     </div>
 
     <div id="tab-wx" class="panel">
@@ -1228,7 +1242,7 @@ async function loadState() {
   document.getElementById('ipPreview').innerText = d.ip;
   document.getElementById('fwCur').innerText = d.fwVer || '-';
   ['ssid','hostname','preset','mapStyle','lat','lon','radiusKm','refreshSec','minAltFt','maxAltFt','maxAc',
-   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness']
+   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec']
     .forEach(k => { if (document.getElementById(k)) document.getElementById(k).value = d[k]; });
   syncViewMode(String(d.viewMode));
   document.getElementById('hostPreview').innerText = d.hostname;
@@ -1281,7 +1295,7 @@ async function saveAll(e) {
   document.getElementById('wxLat').disabled = false; document.getElementById('wxLon').disabled = false;
   const params = new URLSearchParams();
   ['ssid','pass','hostname','preset','mapStyle','lat','lon','radiusKm','refreshSec','minAltFt','maxAltFt','maxAc',
-   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness']
+   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec']
     .forEach(k => { const el = document.getElementById(k); if (el) params.append(k, el.value); });
   CHKS.forEach(k => { const el = document.getElementById(k); if (el) params.append(k, el.checked ? '1' : '0'); });
   toggleWxLoc();
@@ -1388,6 +1402,7 @@ void setupWebServer() {
     j += "\"wxShowCards\":" + String(cfg.wxShowCards ? "true" : "false") + ",\"wxFeelsLike\":" + String(cfg.wxFeelsLike ? "true" : "false") + ",";
     j += "\"wxPrecip\":" + String(cfg.wxPrecip ? "true" : "false") + ",\"wxHumidity\":" + String(cfg.wxHumidity ? "true" : "false") + ",";
     j += "\"wxWind\":" + String(cfg.wxWind ? "true" : "false") + ",\"wxPressure\":" + String(cfg.wxPressure ? "true" : "false") + ",";
+    j += "\"autoInfoSec\":" + String(cfg.autoInfoSec) + ",";
     j += "\"brightness\":" + String(cfg.brightness) + "}";
     server.send(200, "application/json", j);
   });
@@ -1469,6 +1484,7 @@ void setupWebServer() {
     cfg.wxWind        = (server.arg("wxWind") == "1");
     cfg.wxPressure    = (server.arg("wxPressure") == "1");
     if (server.hasArg("brightness")) cfg.brightness = constrain(server.arg("brightness").toInt(), 10, 100);
+    if (server.hasArg("autoInfoSec")) cfg.autoInfoSec = constrain(server.arg("autoInfoSec").toInt(), 0, 60);
 
     if (fabs(oldLat - cfg.lat) > 0.0001 || fabs(oldLon - cfg.lon) > 0.0001 ||
         fabs(oldRad - cfg.radiusKm) > 1.0f || oldSty != cfg.mapStyle || oldView != cfg.viewMode) {
@@ -1781,6 +1797,8 @@ volatile bool detailPhotoFailed  = false;
 volatile uint32_t detailReqId = 0;
 bool showDetail = false;
 unsigned long detailOpenedAt = 0;
+bool autoDetail = false;               // details page was opened automatically (closes itself)
+unsigned long autoDetailUntil = 0;
 AircraftPoint selPlane;
 
 // Turn accented UTF-8 letters (Zurich, Sao Paulo...) into plain ASCII for the built-in font
@@ -2083,6 +2101,7 @@ void openPlaneDetail(int idx) {
   }
   queuedJob = job;
   showDetail = true;
+  autoDetail = false;
   detailOpenedAt = millis();
 }
 
@@ -2287,6 +2306,8 @@ void drawSettingsMenuOverlay() {
 
     drawToggleBtn(28,  274, 206, 54, "Wi-Fi AP Setup", false);
     drawToggleBtn(246, 274, 206, 54, "Restart ESP32",  false);
+
+    drawStepRow(344, "Auto Info", cfg.autoInfoSec > 0 ? String(cfg.autoInfoSec) + " s" : String("OFF"));
   }
 
   radarCanvas.fillRoundRect(34, 408, 200, 44, 10, radarCanvas.color565(18, 92, 52));
@@ -2406,6 +2427,14 @@ void handleTap(int tx, int ty) {
       } else if (ty >= 274 && ty <= 328) {
         if (tx >= 28 && tx <= 234) runApSetupPortal();
         else if (tx >= 246 && tx <= 452) ESP.restart();
+      } else if (ty >= 344 && ty <= 388) {
+        // Auto Info steps: OFF, 5, 8, 10, 15, 20, 30 seconds
+        static const int ASTEPS[] = {0, 5, 8, 10, 15, 20, 30};
+        const int AN = sizeof(ASTEPS) / sizeof(ASTEPS[0]);
+        int cur = 0;
+        for (int k = 0; k < AN; k++) if (cfg.autoInfoSec >= ASTEPS[k]) cur = k;
+        if (tx >= 205 && tx <= 253 && cur > 0) cfg.autoInfoSec = ASTEPS[cur - 1];
+        else if (tx >= 402 && tx <= 450 && cur < AN - 1) cfg.autoInfoSec = ASTEPS[cur + 1];
       }
     }
     return;
@@ -3095,6 +3124,42 @@ void setup() {
   radarCanvas.pushSprite(0, 0);
 }
 
+// ---------- Auto-show details when a new plane becomes the nearest ----------
+String lastNearestHex = "";
+struct RecentAuto { char hex[10]; unsigned long at; };
+RecentAuto recentAuto[8] = {};
+int recentAutoPos = 0;
+
+void checkAutoShowNearest() {
+  unsigned long now = millis();
+
+  // Close an automatically opened details page when its time is up
+  if (showDetail && autoDetail && (long)(now - autoDetailUntil) >= 0) { showDetail = false; autoDetail = false; }
+
+  int n = nearestPlaneIndex();
+  if (n < 0) return;
+  String hex = trimmed(planes[n].hex);
+  if (hex.length() == 0 || hex == lastNearestHex) return;
+  bool first = (lastNearestHex.length() == 0);    // don't pop up right after boot
+  lastNearestHex = hex;
+  if (first || cfg.autoInfoSec <= 0) return;
+
+  // Only on the plain radar screen, and never while someone is using the screen
+  if (cfg.viewMode != 0 || showSettingsMenu || showViewMenu || showRegionMenu) return;
+  if (showDetail && !autoDetail) return;           // a details page someone tapped stays put
+  if (isZoomed() || gState != 0 || now - lastInteraction < 15000UL) return;
+
+  // Two planes swapping places shouldn't keep popping up: each plane at most once per 10 minutes
+  for (auto &r : recentAuto) if (r.hex[0] && hex == r.hex && now - r.at < 600000UL) return;
+  strlcpy(recentAuto[recentAutoPos].hex, hex.c_str(), sizeof(recentAuto[0].hex));
+  recentAuto[recentAutoPos].at = now;
+  recentAutoPos = (recentAutoPos + 1) % 8;
+
+  openPlaneDetail(n);
+  autoDetail = true;
+  autoDetailUntil = now + (unsigned long)cfg.autoInfoSec * 1000UL;
+}
+
 // ---------- LOOP ----------
 void loop() {
   server.handleClient();
@@ -3113,6 +3178,7 @@ void loop() {
 
     applyPendingWeatherData();
     applyPendingAircraftData();
+    checkAutoShowNearest();
     applyPendingDetail();
     applyPendingPrefetch();
     startDetailFetchIfRequested();
