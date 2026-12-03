@@ -74,6 +74,14 @@ Real screenshots taken from the device with the built-in screenshot download.
 * Requests identify themselves as `Radar360/<version>` with a link to this repo.
 * Looking up routes and photos for the 3 nearest planes in advance is now **off by default** (details load when you tap). Turn it on in the web console for faster taps.
 
+### Recording & replay between sessions
+* During live sessions the screen saves a snapshot of the planes **every 30 seconds** to its own flash (the unused FAT partition, about 3.4 MB for a full day, one file per hour).
+* Between sessions it **replays the most recent recording for the same time of day** (up to a week old). Airline schedules repeat almost daily, so the screen stays alive without asking the ADS-B services for anything. Planes glide along their recorded track and speed.
+* A yellow **`REPLAY - recorded Tue 03.12 16:02`** label under VIEW/SET makes clear the planes aren't live. Auto Info doesn't pop up for replayed planes.
+* The recording fills up as you use live sessions. To fill it faster, set **Background sample between sessions** (every 2, 5 or 10 minutes) in the web console. That's still far fewer requests than polling nonstop.
+* Recording, replay and **Delete recordings** are in the web console's Radar tab. Recordings made at a different location preset are not replayed.
+* The first start after installing this version formats the storage partition, which can take a few extra seconds.
+
 ### Satellite maps
 * Two new map styles next to DARK GRAY and ROADMAP:
   * **SATELLITE:** worldwide satellite imagery from [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9).

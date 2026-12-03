@@ -40,6 +40,7 @@
 #include <Update.h>
 #include <HTTPUpdate.h>
 #include <ArduinoJson.h>
+#include <FFat.h>
 #include <esp_heap_caps.h>
 #include <math.h>
 #include "time.h"
@@ -131,6 +132,11 @@ struct RadarConfig {
   int    dataMode      = 0;
   int    liveMin       = 30;    // length of a live session in minutes
   bool   prefetch      = false; // look up route/photo of the 3 nearest planes in advance
+
+  // Recording + replay between live sessions
+  bool   recordOn      = true;  // save live data to flash every 30 s
+  bool   replayOn      = true;  // between sessions, replay the recording for this time of day
+  int    bgSampleMin   = 0;     // between sessions, take one sample every N minutes to fill the recording (0 = off)
 };
 
 struct WeatherData {
@@ -416,6 +422,7 @@ unsigned long lastApiFetchTime = 0;
 const int LIVE_REFRESH_SEC = 5;        // update interval during a live session
 unsigned long liveUntil = 0;           // millis() when the current session ends (0 = none)
 volatile int apiFailStreak = 0;        // consecutive failed fetches -> back off
+bool liveJustStarted = false;          // clear replayed planes when a session starts
 bool isLive() {
   return cfg.dataMode == 1 || (liveUntil != 0 && (long)(liveUntil - millis()) > 0);
 }
@@ -423,6 +430,7 @@ void startLiveSession() {
   liveUntil = millis() + (unsigned long)cfg.liveMin * 60000UL;
   if (liveUntil == 0) liveUntil = 1;
   apiFailStreak = 0;
+  liveJustStarted = true;
   lastApiFetchTime = millis() - 3600000UL;   // fetch right away
 }
 unsigned long fetchIntervalMs() {
@@ -439,6 +447,7 @@ uint16_t colSeaBg, colRiver, colAirport, colCardBg, colWxPanel, colWxBorder;
 // 전방 선언
 void startAircraftFetchBackground();
 void startWeatherFetchBackground();
+void clearRecordings();
 void startMapFetchBackground();
 void runApSetupPortal();
 
@@ -497,6 +506,9 @@ void loadConfig() {
   cfg.dataMode      = constrain(preferences.getInt("dataM", 0), 0, 1);
   cfg.liveMin       = constrain(preferences.getInt("liveMin", 30), 5, 120);
   cfg.prefetch      = preferences.getBool("pref", false);
+  cfg.recordOn      = preferences.getBool("recOn", true);
+  cfg.replayOn      = preferences.getBool("repOn", true);
+  cfg.bgSampleMin   = constrain(preferences.getInt("bgSmp", 0), 0, 30);
   cfg.autoOtaCheck  = preferences.getBool("autoOta", false);
   preferences.end();
 }
@@ -563,6 +575,9 @@ void saveConfig() {
   preferences.putInt("dataM", cfg.dataMode);
   preferences.putInt("liveMin", cfg.liveMin);
   preferences.putBool("pref", cfg.prefetch);
+  preferences.putBool("recOn", cfg.recordOn);
+  preferences.putBool("repOn", cfg.replayOn);
+  preferences.putInt("bgSmp", cfg.bgSampleMin);
   preferences.putBool("autoOta", cfg.autoOtaCheck);
   preferences.end();
 }
@@ -1045,6 +1060,17 @@ const char WEB_HTML[] PROGMEM = R"rawliteral(
       </div>
       <div class="hint">Live on demand is kinder to the free ADS-B services: a session updates every 5 seconds, then stops. Tap the top-left box on the screen, or use the button below, to start one.</div>
       <button type="button" class="btn" style="margin-top:8px;" onclick="fetch('/api/live',{method:'POST'}).then(()=>alert('Live session started'))">Start live session now</button>
+      <h2 style="margin-top:18px;">Recording &amp; replay</h2>
+      <div class="hint">During live sessions the screen saves what it sees every 30 seconds. Between sessions it replays the recording for the same time of day (up to a week old), marked REPLAY.</div>
+      <div class="chk-grid">
+        <label class="chk"><input type="checkbox" id="recordOn" name="recordOn"> Record live data</label>
+        <label class="chk"><input type="checkbox" id="replayOn" name="replayOn"> Replay between sessions</label>
+      </div>
+      <div class="field"><label>Background sample between sessions (fills the recording)</label>
+        <select id="bgSampleMin" name="bgSampleMin">
+          <option value="0">Off</option><option value="2">Every 2 minutes</option><option value="5">Every 5 minutes</option><option value="10">Every 10 minutes</option>
+        </select></div>
+      <button type="button" class="btn btn-danger" onclick="if(confirm('Delete all recordings?'))fetch('/api/rec_clear',{method:'POST'}).then(()=>alert('Recordings deleted'))">Delete recordings</button>
       <label class="chk" style="margin-top:10px;"><input type="checkbox" id="prefetch" name="prefetch"> Look up route and photo of the 3 nearest planes in advance (faster taps, more requests)</label>
 
       <h2 style="margin-top:18px;">Display & Units</h2>
@@ -1151,7 +1177,7 @@ const PRESETS = {
   SYDNEY:[-33.9399,151.1753], LONDON:[51.4700,-0.4543], PARIS:[49.0097,2.5479],
   FRANKFURT:[50.0379,8.5622], NEWYORK:[40.6413,-73.7781], LA:[33.9416,-118.4085]
 };
-const CHKS = ['prefetch','showMapBg','showScanLine','showCallsign','showAltitude','showHeading','showSpeed','showDistance','showAcType','showVectors',
+const CHKS = ['prefetch','recordOn','replayOn','showMapBg','showScanLine','showCallsign','showAltitude','showHeading','showSpeed','showDistance','showAcType','showVectors',
               'wxUseRadarLoc','wxShowCards','wxFeelsLike','wxPrecip','wxHumidity','wxWind','wxPressure'];
 let pvSweep = 45;
 let currentIpStr = '-';
@@ -1301,7 +1327,7 @@ async function loadState() {
   document.getElementById('ipPreview').innerText = d.ip;
   document.getElementById('fwCur').innerText = d.fwVer || '-';
   ['ssid','hostname','preset','mapStyle','lat','lon','radiusKm','refreshSec','minAltFt','maxAltFt','maxAc',
-   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec','dataMode','liveMin']
+   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec','dataMode','liveMin','bgSampleMin']
     .forEach(k => { if (document.getElementById(k)) document.getElementById(k).value = d[k]; });
   syncViewMode(String(d.viewMode));
   document.getElementById('hostPreview').innerText = d.hostname;
@@ -1354,7 +1380,7 @@ async function saveAll(e) {
   document.getElementById('wxLat').disabled = false; document.getElementById('wxLon').disabled = false;
   const params = new URLSearchParams();
   ['ssid','pass','hostname','preset','mapStyle','lat','lon','radiusKm','refreshSec','minAltFt','maxAltFt','maxAc',
-   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec','dataMode','liveMin']
+   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec','dataMode','liveMin','bgSampleMin']
     .forEach(k => { const el = document.getElementById(k); if (el) params.append(k, el.value); });
   CHKS.forEach(k => { const el = document.getElementById(k); if (el) params.append(k, el.checked ? '1' : '0'); });
   toggleWxLoc();
@@ -1442,6 +1468,7 @@ void setupWebServer() {
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html", WEB_HTML); });
   server.on("/screenshot.bmp", HTTP_GET, handleScreenshot);
   server.on("/api/live", HTTP_POST, []() { startLiveSession(); server.send(200, "text/plain", "OK"); });
+  server.on("/api/rec_clear", HTTP_POST, []() { clearRecordings(); server.send(200, "text/plain", "OK"); });
 
   server.on("/api/config", HTTP_GET, []() {
     String j = "{";
@@ -1463,7 +1490,8 @@ void setupWebServer() {
     j += "\"wxPrecip\":" + String(cfg.wxPrecip ? "true" : "false") + ",\"wxHumidity\":" + String(cfg.wxHumidity ? "true" : "false") + ",";
     j += "\"wxWind\":" + String(cfg.wxWind ? "true" : "false") + ",\"wxPressure\":" + String(cfg.wxPressure ? "true" : "false") + ",";
     j += "\"autoInfoSec\":" + String(cfg.autoInfoSec) + ",";
-    j += "\"dataMode\":" + String(cfg.dataMode) + ",\"liveMin\":" + String(cfg.liveMin) + ",\"prefetch\":" + String(cfg.prefetch ? "true" : "false") + ",";
+    j += "\"dataMode\":" + String(cfg.dataMode) + ",\"liveMin\":" + String(cfg.liveMin) + ,\"prefetch\":" + String(cfg.prefetch ? "true" : "false") + ",";
+    j += "\"recordOn\":" + String(cfg.recordOn ? "true" : "false") + ",\"replayOn\":" + String(cfg.replayOn ? "true" : "false") + ",\"bgSampleMin\":" + String(cfg.bgSampleMin) + ",";
     j += "\"brightness\":" + String(cfg.brightness) + "}";
     server.send(200, "application/json", j);
   });
@@ -1549,6 +1577,9 @@ void setupWebServer() {
     if (server.hasArg("dataMode")) cfg.dataMode = constrain(server.arg("dataMode").toInt(), 0, 1);
     if (server.hasArg("liveMin"))  cfg.liveMin  = constrain(server.arg("liveMin").toInt(), 5, 120);
     if (server.hasArg("prefetch")) cfg.prefetch = (server.arg("prefetch") == "1");
+    if (server.hasArg("recordOn")) cfg.recordOn = (server.arg("recordOn") == "1");
+    if (server.hasArg("replayOn")) cfg.replayOn = (server.arg("replayOn") == "1");
+    if (server.hasArg("bgSampleMin")) cfg.bgSampleMin = constrain(server.arg("bgSampleMin").toInt(), 0, 30);
 
     if (fabs(oldLat - cfg.lat) > 0.0001 || fabs(oldLon - cfg.lon) > 0.0001 ||
         fabs(oldRad - cfg.radiusKm) > 1.0f || oldSty != cfg.mapStyle || oldView != cfg.viewMode) {
@@ -2184,14 +2215,193 @@ void applyPendingDetail() {
   planeDetail = pendingDetail; pendingDetailReady = false;
 }
 
+// ==========================================
+// 9c. Recording + replay between live sessions
+// ==========================================
+// Live data is saved every 30 s to the flash (FAT partition), one file per hour of the day.
+// Between live sessions the screen replays the most recent recording for the current time of
+// day, moving each plane forward along its recorded track so it glides instead of standing still.
+const int REC_SLOT_SEC = 30;
+const int REC_SLOTS_PER_HOUR = 3600 / REC_SLOT_SEC;   // 120
+const int REC_SLOTS_PER_DAY = 86400 / REC_SLOT_SEC;   // 2880
+const int REC_MAX = 24;
+const uint32_t REC_MAGIC = 0x52363031;
+const long REC_MAX_AGE_SEC = 7L * 86400L;            // ignore recordings older than a week
+const int REPLAY_MAX_GAP_SEC = 150;                   // look back this far for a recorded slot
+
+struct __attribute__((packed)) RecPlane {
+  int32_t lat, lon;        // degrees * 1e5
+  int32_t altFt;           // -1 = unknown
+  uint16_t spdKt; uint16_t trk10; int16_t vrate;
+  char hex[7]; char flight[9]; char type[5]; char reg[9];
+};
+struct __attribute__((packed)) RecSlot {
+  uint32_t magic; uint32_t epoch; int32_t cLat, cLon; uint8_t count; uint8_t pad[3];
+  RecPlane p[REC_MAX];
+};
+
+bool recFsOk = false;
+long lastRecSlot = -1;
+unsigned long lastBgSample = 0;
+String replayStatus = "";
+static RecSlot recBuf, replaySlot;
+int replayCurKey = -1;
+bool replayHave = false;
+unsigned long lastReplayUpdate = 0;
+
+bool clockValid(time_t &now) { now = time(nullptr); return now > 1700000000; }
+int secOfDay(time_t t) { struct tm ti; localtime_r(&t, &ti); return ti.tm_hour * 3600 + ti.tm_min * 60 + ti.tm_sec; }
+String recPath(int hour) { char b[20]; snprintf(b, sizeof(b), "/rec/h%02d.bin", hour); return String(b); }
+
+// Each hour file is created once at full size, so any 30 s slot can be overwritten in place
+bool ensureRecFile(int hour) {
+  String path = recPath(hour);
+  const size_t want = (size_t)REC_SLOTS_PER_HOUR * sizeof(RecSlot);
+  if (FFat.exists(path)) {
+    File f = FFat.open(path, "r"); size_t sz = f ? f.size() : 0; if (f) f.close();
+    if (sz >= want) return true;
+  }
+  if (!FFat.exists("/rec")) FFat.mkdir("/rec");
+  File f = FFat.open(path, "w");
+  if (!f) return false;
+  static uint8_t zeros[1024];
+  size_t left = want;
+  while (left > 0) {
+    size_t n = min(left, sizeof(zeros));
+    if (f.write(zeros, n) != n) { f.close(); return false; }
+    left -= n;
+  }
+  f.close();
+  return true;
+}
+
+void recordSnapshot(const AircraftPoint* arr, int n) {
+  if (!recFsOk || !cfg.recordOn) return;
+  time_t now; if (!clockValid(now)) return;
+  long slotNo = (long)(now / REC_SLOT_SEC);
+  if (slotNo == lastRecSlot) return;
+  int sod = secOfDay(now);
+  int hour = sod / 3600, idx = (sod % 3600) / REC_SLOT_SEC;
+  if (!ensureRecFile(hour)) return;
+
+  memset(&recBuf, 0, sizeof(recBuf));
+  recBuf.magic = REC_MAGIC; recBuf.epoch = (uint32_t)now;
+  recBuf.cLat = lround(cfg.lat * 1e5); recBuf.cLon = lround(cfg.lon * 1e5);
+  int c = 0;
+  for (int i = 0; i < n && c < REC_MAX; i++) {
+    if (!arr[i].valid) continue;
+    RecPlane &r = recBuf.p[c++];
+    r.lat = lround(arr[i].lat * 1e5); r.lon = lround(arr[i].lon * 1e5);
+    r.altFt = arr[i].altitudeFt;
+    r.spdKt = (uint16_t)constrain((int)arr[i].speedKt, 0, 65535);
+    r.trk10 = (uint16_t)constrain((int)(arr[i].trackDeg * 10.0f), 0, 3599);
+    r.vrate = (int16_t)constrain(arr[i].vertRate, -32000, 32000);
+    strlcpy(r.hex, arr[i].hex, sizeof(r.hex));       strlcpy(r.flight, arr[i].flight, sizeof(r.flight));
+    strlcpy(r.type, arr[i].typeCode, sizeof(r.type)); strlcpy(r.reg, arr[i].reg, sizeof(r.reg));
+  }
+  recBuf.count = c;
+
+  File f = FFat.open(recPath(hour), "r+");
+  if (!f) return;
+  f.seek((size_t)idx * sizeof(RecSlot));
+  f.write((const uint8_t*)&recBuf, sizeof(recBuf));
+  f.close();
+  lastRecSlot = slotNo;
+  replayCurKey = -1;   // re-read on the next replay update
+}
+
+bool loadReplaySlot(int key) {
+  int hour = key / REC_SLOTS_PER_HOUR, idx = key % REC_SLOTS_PER_HOUR;
+  String path = recPath(hour);
+  if (!FFat.exists(path)) return false;
+  File f = FFat.open(path, "r"); if (!f) return false;
+  f.seek((size_t)idx * sizeof(RecSlot));
+  bool ok = f.read((uint8_t*)&replaySlot, sizeof(RecSlot)) == sizeof(RecSlot);
+  f.close();
+  return ok && replaySlot.magic == REC_MAGIC && replaySlot.count <= REC_MAX;
+}
+
+void updateReplay() {
+  if (millis() - lastReplayUpdate < 1000) return;
+  lastReplayUpdate = millis();
+  planeCount = 0;
+  time_t now;
+  if (!cfg.replayOn) { replayStatus = ""; return; }
+  if (!recFsOk) { replayStatus = "REPLAY: NO STORAGE"; return; }
+  if (!clockValid(now)) { replayStatus = "REPLAY: WAITING FOR CLOCK"; return; }
+
+  int sod = secOfDay(now);
+  int curKey = sod / REC_SLOT_SEC;
+  if (curKey != replayCurKey) {
+    replayCurKey = curKey; replayHave = false;
+    for (int back = 0; back * REC_SLOT_SEC <= REPLAY_MAX_GAP_SEC; back++) {
+      int key = (curKey - back + REC_SLOTS_PER_DAY) % REC_SLOTS_PER_DAY;
+      if (!loadReplaySlot(key)) continue;
+      long age = (long)(now - (time_t)replaySlot.epoch);
+      if (age < 0 || age > REC_MAX_AGE_SEC) continue;
+      // Recorded somewhere else (another location preset)? Then it doesn't fit this map.
+      if (distanceKm(cfg.lat, cfg.lon, replaySlot.cLat / 1e5, replaySlot.cLon / 1e5) > 2.0f) continue;
+      replayHave = true; break;
+    }
+  }
+  if (!replayHave) { replayStatus = "NO RECORDING FOR THIS TIME YET"; return; }
+
+  time_t recT = (time_t)replaySlot.epoch;
+  int dt = (sod - secOfDay(recT) + 86400) % 86400;     // seconds since the recorded moment (time of day)
+  if (dt > REPLAY_MAX_GAP_SEC + REC_SLOT_SEC) { replayStatus = "NO RECORDING FOR THIS TIME YET"; return; }
+
+  int c = 0;
+  for (int i = 0; i < replaySlot.count && c < MAX_PLANES; i++) {
+    const RecPlane &r = replaySlot.p[i];
+    double lat = r.lat / 1e5, lon = r.lon / 1e5;
+    float trk = r.trk10 / 10.0f;
+    if (r.spdKt > 0) {                                  // dead reckoning along the recorded track
+      double distM = r.spdKt * 0.514444 * dt;
+      double br = trk * DEG_TO_RAD;
+      lat += (distM * cos(br)) / 111320.0;
+      lon += (distM * sin(br)) / (111320.0 * cos(lat * DEG_TO_RAD));
+    }
+    float d = distanceKm(cfg.lat, cfg.lon, lat, lon);
+    if (d > cfg.radiusKm) continue;
+    AircraftPoint &p = planes[c++];
+    memset(&p, 0, sizeof(p));
+    p.valid = true; p.lat = lat; p.lon = lon; p.distanceKm = d;
+    p.bearingDeg = bearingDeg(cfg.lat, cfg.lon, lat, lon);
+    p.altitudeFt = (r.altFt >= 0) ? max(0, (int)(r.altFt + (long)r.vrate * dt / 60)) : -1;
+    p.speedKt = r.spdKt; p.trackDeg = trk; p.vertRate = r.vrate;
+    strlcpy(p.hex, r.hex, sizeof(p.hex));        strlcpy(p.flight, r.flight, sizeof(p.flight));
+    strlcpy(p.typeCode, r.type, sizeof(p.typeCode)); strlcpy(p.reg, r.reg, sizeof(p.reg));
+  }
+  std::sort(planes, planes + c, [](const AircraftPoint &a, const AircraftPoint &b) { return a.distanceKm < b.distanceKm; });
+  planeCount = c;
+
+  struct tm rt, nt; localtime_r(&recT, &rt); localtime_r(&now, &nt);
+  char when[24];
+  strftime(when, sizeof(when), (rt.tm_yday == nt.tm_yday && rt.tm_year == nt.tm_year) ? "today %H:%M" : "%a %d.%m %H:%M", &rt);
+  replayStatus = "REPLAY - recorded " + String(when);
+}
+
+void clearRecordings() {
+  for (int h = 0; h < 24; h++) { String p = recPath(h); if (FFat.exists(p)) FFat.remove(p); }
+  lastRecSlot = -1; replayCurKey = -1;
+}
+
 void applyPendingAircraftData() {
-  if (!isLive()) { pendingDataReady = false; planeCount = 0; return; }   // no live session: show no planes
+  if (liveJustStarted) { liveJustStarted = false; planeCount = 0; replayStatus = ""; }
+  if (!isLive()) {
+    // A background sample (or a fetch that finished after the session ended): record it, don't show it
+    if (pendingDataReady) { if (pendingApiOk) recordSnapshot(pendingPlanes, pendingPlaneCount); pendingDataReady = false; }
+    updateReplay();
+    return;
+  }
+  replayStatus = "";
   if (!pendingDataReady) return;
   noInterrupts();
   planeCount = pendingPlaneCount;
   for (int i = 0; i < planeCount; i++) planes[i] = pendingPlanes[i];
   apiOk = pendingApiOk; pendingDataReady = false;
   interrupts();
+  if (apiOk) recordSnapshot(planes, planeCount);
 }
 
 // ==========================================
@@ -3100,6 +3310,15 @@ void drawRadarFrameToCanvas() {
   } else {
     radarCanvas.setTextColor(radarCanvas.color565(255, 80, 80)); radarCanvas.drawString(apiStatusMsg, 10, 16);
   }
+  // Replay label under the VIEW / SET buttons, so nobody mistakes recorded planes for live ones
+  if (!liveNow && replayStatus.length() > 0) {
+    radarCanvas.setTextSize(1);
+    int tw = radarCanvas.textWidth(replayStatus);
+    radarCanvas.fillRoundRect(CX - tw / 2 - 6, 40, tw + 12, 16, 4, TFT_BLACK);
+    radarCanvas.drawRoundRect(CX - tw / 2 - 6, 40, tw + 12, 16, 4, TFT_YELLOW);
+    radarCanvas.setTextDatum(middle_center); radarCanvas.setTextColor(TFT_YELLOW);
+    radarCanvas.drawString(replayStatus, CX, 48);
+  }
 
   radarCanvas.fillRect(SCREEN_W - 110, 6, 104, 34, TFT_BLACK);
   radarCanvas.drawRect(SCREEN_W - 110, 6, 104, 34, greenBright);
@@ -3138,6 +3357,8 @@ void drawRadarFrameToCanvas() {
 // ---------- SETUP ----------
 void setup() {
   Serial.begin(115200);
+  recFsOk = FFat.begin(true);       // FAT data partition for recordings (formats itself the first time)
+  Serial.printf("[REC] storage %s\n", recFsOk ? "ready" : "NOT available (check Partition Scheme)");
   delay(400);
   Serial.printf("\n=== RADAR 360 Boot (v%s) ===\n", FW_VERSION);
 
@@ -3227,6 +3448,7 @@ void checkAutoShowNearest() {
   bool first = (lastNearestHex.length() == 0);    // don't pop up right after boot
   lastNearestHex = hex;
   if (first || cfg.autoInfoSec <= 0) return;
+  if (!isLive()) return;                           // not for replayed planes
 
   // Only on the plain radar screen, and never while someone is using the screen
   if (cfg.viewMode != 0 || showSettingsMenu || showViewMenu || showRegionMenu) return;
@@ -3280,6 +3502,10 @@ void loop() {
     if (!isAnyHttpsBusy()) {
       if (cfg.viewMode == 0 && isLive() && millis() - lastApiFetchTime > fetchIntervalMs()) {
         lastApiFetchTime = millis();
+        startAircraftFetchBackground();
+      } else if (!isLive() && cfg.recordOn && cfg.bgSampleMin > 0 &&
+                 millis() - lastBgSample > (((unsigned long)cfg.bgSampleMin * 60000UL) << min((int)apiFailStreak, 3))) {
+        lastBgSample = millis();                    // one quiet sample to fill the recording
         startAircraftFetchBackground();
       } else if (millis() - lastWxFetchTime > WX_FETCH_INTERVAL) {
         lastWxFetchTime = millis();
