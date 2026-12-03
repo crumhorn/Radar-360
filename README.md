@@ -1,87 +1,150 @@
 # ✈️ RADAR 360 — ESP32-S3 Realtime ADS-B Radar & Live Weather
 
-**ESP32-4848S040 (4.0" 480×480 RGB 터치 디스플레이)** 기반의 실시간 항공기 레이더 및 기상 레이더 펌웨어입니다.  
-**터치스크린 UI**와 **실시간 미리 보기 웹 콘솔**을 통해 공항, 지도, 표시 옵션을 즉시 변경할 수 있으며, **GitHub 기반 원격 OTA** 및 **로컬 `.bin` 무선 업데이트**를 지원합니다.
+Realtime aircraft radar and weather radar firmware for the **ESP32-4848S040 (4.0" 480×480 RGB touch display)**.
+You can change the airport, map and display options from the **touchscreen** or from a **web console with a live preview**. Firmware can be updated over Wi-Fi.
 
-<!-- 실행 화면 이미지를 images 폴더에 업로드한 뒤 아래 주석을 해제하세요 -->
-<!-- ![실행화면](images/실행화면.png) -->
-
----
-
-## ✨ 주요 기능
-
-### 1. 🛫 실시간 항공기 레이더 (Flight Radar)
-* **실시간 ADS-B 수신:** `adsb.lol`, `adsb.fi`, `airplanes.live` API를 순차적으로 호출해 안정적으로 주변 항공기 데이터를 수신합니다.
-* **초경량 배경 지도 & 디밍 처리:** 통신 부하와 화면 흔들림을 줄이기 위해 **ArcGIS Dark Gray(초경량 다크 지도)**와 **Google Roadmap(45% 어둡게 디밍 처리)**을 지원하며, 비행기 아이콘과 레이더 정보가 선명하게 돋보입니다.
-* **회전형 제트기 아이콘 & 상세 오버레이:** 진행 방위각(Heading)에 따라 회전하는 비행기 아이콘, 진행 벡터, 콜사인, 기종, 고도(`ft`/`m`), 속도(`kt`/`km/h`), 거리를 표시합니다.
-* **전 세계 주요 공항 프리셋:** 인천(RKSI), 부산 김해(RKPK), 제주(RKPC) 및 도쿄·싱가포르·홍콩·방콕·두바이·시드니·런던·파리·프랑크푸르트·뉴욕·LA + 위도/경도 직접 입력을 지원합니다.
-
-### 2. 🌦️ 실시간 날씨 & 강수 레이더 (Weather View)
-* **API 키 불필요:** Open-Meteo API로 현재 기온, 체감온도, 습도, 구름량, 강수량, 풍향·풍속·돌풍, 기압 및 **3일 예보(Today / Tmrw / Day 3)**를 10분마다 자동 갱신합니다.
-* **RainViewer 실시간 강수 레이더:** 어둡게 처리된 배경 지도 위에 최신 비구름 레이더를 원본 밝기로 합성해 표시합니다.
-* **미니 날씨 카드:** 항공기 레이더 화면 좌측 하단에도 현재 기온·습도·풍속·기압 요약 카드를 띄울 수 있습니다.
-
-### 3. 👆 정전식 터치 UI (GT911)
-* **상단 `[VIEW]` 버튼:** 항공기 레이더(Flight Radar) ↔ 실시간 날씨(Weather View) 즉시 전환.
-* **상단 `[SET]` 버튼:** 3탭 터치 설정 화면(`RADAR` / `WEATHER` / `SYSTEM`)에서 지도 스타일, 반경, 단위, 표시 항목, 화면 밝기 조절 및 저장.
-* **하단 지역명 터치:** 3×3 공항/지역 선택 팝업이 열리며, 선택 시 해당 지역의 지도·항공기·날씨·시간대가 즉시 반영됩니다.
-
-### 4. 🌐 웹 콘솔 & 실시간 480×480 미리 보기
-* **자동 AP 설정 모드:** Wi-Fi 미설정 또는 15초 내 연결 실패 시 `RADAR-360-Setup` 핫스팟(`http://192.168.4.1`)이 자동으로 열립니다.
-* **접속 주소 및 IP 표시:** Wi-Fi 연결 후 레이더 화면 우측 하단과 웹 콘솔 `Network` 탭에서 **`http://radar.local`** 및 **기기 IP 주소**를 함께 확인할 수 있습니다.
-* **LCD Live Preview:** 웹 콘솔 상단의 480×480 캔버스에서 설정 변경 결과를 저장 전에 미리 확인할 수 있습니다.
-
-### 5. 🔄 무선 펌웨어 업데이트 (GitHub OTA / 로컬 `.bin`)
-* **GitHub 원격 OTA:** 웹 콘솔 `System` 탭에서 **Check GitHub → Update Now**를 눌러 GitHub Releases에 배포된 최신 펌웨어로 무선 업데이트할 수 있습니다.
-* **로컬 `.bin` 업로드:** 브라우저에서 컴파일된 `.bin` 파일을 직접 선택해 업데이트할 수 있습니다.
+> **This is a fork of [kojang07/Radar-360](https://github.com/kojang07/Radar-360).**
+> It adds an English interface, Swiss defaults, a plane details screen with photos and routes, pinch-to-zoom and several fixes. See [What's new in this fork](#-whats-new-in-this-fork).
 
 ---
 
-## 🛠️ 하드웨어 사양
+## 🆕 What's new in this fork
 
-| 항목 | 사양 |
+### English everywhere
+* The web console, on-screen text, pop-ups and messages are in English.
+* Map labels on the Google map style are in English instead of Korean.
+
+### Swiss defaults
+* On first start the screen sets itself to **Benglen (near Zurich)** with Swiss time (summer time handled automatically), a 40 km radius and metric units (m, km, km/h).
+* **Zurich (LSZH)** and **Geneva (LSGG)** presets were added to the on-screen location picker and the web console, and both airports show as markers on the map.
+* Summer time is now correct for the Paris, London and New York presets. The clock used to be stuck on Seoul time.
+* To use your own location, pick **Home / custom** in the web console and enter your coordinates.
+
+### Nearest plane card
+* A large card in the bottom-left shows the closest plane:
+  * Flight number and airline (e.g. `SWR178  Swiss`)
+  * Aircraft type and registration (e.g. `Airbus A220-300  HB-JCA`)
+  * Height, climbing (`UP`) or descending (`DN`), distance and direction from home, and speed
+* That plane gets a white circle around it on the radar.
+* Fixed a bug where the closest plane could be missing: the screen now keeps the **24 closest** aircraft, not the first 24 the server returned.
+
+### Tap a plane for details
+* Tap any plane on the radar, or the nearest-plane card, to open a full-screen details page:
+  * A **photo of that exact aircraft**, found by its registration
+  * Flight number, airline, aircraft type and registration
+  * **FROM** and **TO** with full airport names, city and country (e.g. `London Heathrow Airport, London, United Kingdom (LHR)`)
+  * Live height, distance and speed, still updating while the page is open
+* Tap anywhere to go back to the radar.
+* Route, aircraft and photo data come from [adsbdb](https://www.adsbdb.com/). Photos are hosted on [airport-data.com](https://www.airport-data.com/).
+* **Fast loading:** the three nearest planes are looked up in the background and cached (up to 12 planes), so their details appear almost instantly. A small thumbnail is shown first and swapped for the full-size photo when it arrives.
+
+### Radius and rings
+* The radius now goes down to **5 km**. The `<` and `>` buttons under SET step through 5, 10, 15, 20, 30, 40, 50, 75, 100, 150 and 200 km. The web console accepts any value from 5 to 200 km.
+* The **outer ring matches your radius exactly**, with inner rings at quarters (e.g. 2.5, 5 and 7.5 km for 10 km) and a label on the outer ring. Only planes inside the ring are shown.
+* The map keeps zooming in down to 5 km, so you can see streets and runways.
+* Fixed: changing the radius while the screen was fetching plane data used to skip the map reload.
+
+### Pinch-to-zoom
+* **Pinch** with two fingers to zoom in on a cluster of planes (down to about 0.8 km across) and back out.
+* **Drag** with one finger to look around while zoomed in.
+* A yellow **HOME** button appears while zoomed. Tap it to return to the normal view. The screen also returns there on its own after 90 seconds without touch.
+* Taps now register when you lift your finger, so the screen can tell a tap from a drag. Holding a button no longer repeats it.
+
+### Build fixes
+* Works around a GCC internal compiler error in `drawRadarFrameToCanvas` by compiling that function with `-O1`. If you still get the crash, search for `optimize ("O1")` and change it to `"O0"`.
+* Renamed an internal variable that clashed with ArduinoJson.
+
+---
+
+## ✨ Features
+
+### 1. 🛫 Flight radar
+* **Realtime ADS-B data:** queries `adsb.lol`, `adsb.fi` and `airplanes.live` in turn, so if one source fails the next is tried.
+* **Lightweight dimmed maps:** **ArcGIS Dark Gray** (very light dark map) or **Google Roadmap** (dimmed by 45%), so planes and radar info stand out.
+* **Rotating aircraft icons with labels:** each plane's icon turns with its heading and shows a heading vector, callsign, type, altitude (`ft`/`m`), speed (`kt`/`km/h`) and distance.
+* **Airport presets:** Benglen, Zurich, Geneva, London, Paris, Frankfurt, Incheon, Busan, Jeju, Tokyo Narita and Haneda, Singapore, Hong Kong, Bangkok, Dubai, Sydney, New York and Los Angeles, plus custom latitude/longitude.
+
+### 2. 🌦️ Weather view
+* **No API key needed:** uses Open-Meteo for temperature, feels-like, humidity, cloud cover, precipitation, wind direction/speed/gusts, pressure and a **3-day forecast (Today / Tmrw / Day 3)**, refreshed every 10 minutes.
+* **RainViewer rain radar:** the latest rain radar is overlaid on the dimmed map at full brightness.
+* **Mini weather card:** a small temperature, humidity, wind and pressure card in the bottom-left of the radar screen. When there's a plane nearby, the nearest-plane card takes its place.
+
+### 3. 👆 Touch UI (GT911)
+* **`[VIEW]` button:** switches between flight radar and weather view.
+* **`[SET]` button:** a three-tab settings screen (`RADAR` / `WEATHER` / `SYSTEM`) for map style, radius, units, what to show and screen brightness.
+* **Location name (bottom right):** tap it to open a 3×3 location picker. The map, aircraft, weather and time zone switch to the chosen location right away.
+
+### 4. 🌐 Web console with live 480×480 preview
+* **Setup hotspot:** if Wi-Fi isn't set up, or can't connect within 15 seconds, the screen opens a `RADAR-360-Setup` hotspot at `http://192.168.4.1`.
+* **Address and IP:** once connected, the radar screen and the web console's `Network` tab show **`http://radar.local`** and the device's IP address. If `radar.local` doesn't work on your network, use the IP address.
+* **LCD live preview:** a 480×480 canvas at the top of the web console shows what the screen will look like before you save.
+
+### 5. 🔄 Wireless firmware updates (GitHub OTA / local `.bin`)
+* **GitHub OTA:** in the web console's `System` tab, **Check GitHub → Update Now** installs the latest firmware from GitHub Releases.
+* **Local `.bin` upload:** pick a compiled `.bin` file in your browser to update.
+
+> ⚠️ In this fork, `GITHUB_VERSION_URL` still points to the original repository. **Check GitHub → Update Now** would install the original firmware and remove this fork's changes. Update over USB or with a local `.bin` instead, or point `GITHUB_VERSION_URL` at your own `version.json` (see below).
+
+---
+
+## 🛠️ Hardware
+
+| Item | Spec |
 | :--- | :--- |
-| **보드** | ESP32-4848S040 (ESP32-S3) |
-| **디스플레이** | 4.0인치 480×480 RGB TFT LCD (ST7701S, PCLK 6MHz 안정화) |
-| **터치스크린** | GT911 정전식 터치 (I2C SDA=`19`, SCL=`45`, Addr=`0x5D`) |
-| **메모리** | 16MB Flash / 8MB OPI PSRAM |
-| **권장 전원** | **5V 2A 이상** 전용 어댑터 및 50cm 이하 짧은 USB 케이블 |
+| **Board** | ESP32-4848S040 (ESP32-S3), e.g. Guition ESP32-S3-4848S040 |
+| **Display** | 4.0" 480×480 RGB TFT LCD (ST7701S, PCLK 6 MHz for stability) |
+| **Touch** | GT911 capacitive touch (I2C SDA=`19`, SCL=`45`, Addr=`0x5D`) |
+| **Memory** | 16 MB flash / 8 MB OPI PSRAM |
+| **Power** | A **5 V 2 A or better** adapter and a short USB cable (50 cm or less) |
 
 ---
 
-## 📦 라이브러리 설치
+## 📦 Libraries
 
-Arduino IDE **라이브러리 매니저**에서 아래 2개 라이브러리를 설치합니다.
+Install these two libraries from the Arduino IDE **Library Manager**:
 
 1. **LovyanGFX** (by lovyan03)
-2. **ArduinoJson** (by Benoit Blanchon) — *v6 및 v7 모두 호환*
+2. **ArduinoJson** (by Benoit Blanchon). *v6 and v7 both work.*
+
+You also need the **esp32** board package by Espressif Systems, from the **Boards Manager**.
 
 ---
 
-## ⚙️ Arduino IDE 필수 보드 설정
+## ⚙️ Arduino IDE board settings
 
-> ⚠️ **OTA 업데이트**와 **480×480 화면 버퍼**를 위해 `PSRAM`과 `Partition Scheme` 설정이 필수입니다.
+> ⚠️ The `PSRAM` and `Partition Scheme` settings are required for **OTA updates** and the **480×480 screen buffer**.
+> These options appear in the main **Tools** menu (not inside the Board submenu) once `ESP32S3 Dev Module` is selected. If they're missing, try **Tools → Reload Board Data** or restart Arduino IDE.
 
-| 항목 | 설정값 | 비고 |
+| Setting | Value | Notes |
 | :--- | :--- | :--- |
 | **Board** | `ESP32S3 Dev Module` | |
 | **Flash Size** | `16MB (128Mb)` | |
 | **Flash Mode** | `DIO` | |
-| **PSRAM** | `OPI PSRAM` | **필수** (스프라이트 및 지도 버퍼) |
-| **Partition Scheme** | `16M Flash (3MB APP/9.9MB FATFS)` | **OTA 필수** (`No OTA` 선택 시 업데이트 불가) |
-| **Upload Speed** | `115200` | 업로드 안정화 권장 |
+| **PSRAM** | `OPI PSRAM` | **Required** (sprites and map buffer). If wrong, the screen stays black or keeps restarting. |
+| **Partition Scheme** | `16M Flash (3MB APP/9.9MB FATFS)` | **Required.** The default leaves only ~1.3 MB, which gives a "Sketch too big" error. `No OTA` disables updates. |
+| **Upload Speed** | `115200` | Recommended for reliable uploads |
+
+The sketch must be in a folder with the same name: `radar-360/radar-360.ino`. Open that file in Arduino IDE and click **Upload**.
 
 ---
 
-## 🚀 GitHub OTA 버전 관리 방법
+## 🚀 Publishing your own OTA updates
 
-1. 소스코드 상단의 `GITHUB_VERSION_URL`을 본인 저장소의 `version.json` Raw 주소로 수정합니다.
-2. 새 버전 배포 시 코드 상단의 `#define FW_VERSION "1.0.2"`처럼 **버전 번호를 올린 뒤**, Arduino IDE에서 **스케치 → 컴파일된 바이너리 내보내기**로 `.bin` 파일을 추출합니다.
-3. GitHub 저장소의 **Releases**에 새 릴리스(예: `v1.0.2`)를 만들고 추출한 `.bin` 파일을 첨부합니다.
-4. 저장소 최상단(`main` 브랜치)의 `version.json`을 아래와 같이 업데이트합니다. (`version` 값은 코드의 `FW_VERSION`과 `v` 없이 동일하게 맞춥니다.)
+1. At the top of the sketch, set `GITHUB_VERSION_URL` to the raw address of the `version.json` in your own repository.
+2. For a new release, **raise the version number** at the top of the code, e.g. `#define FW_VERSION "1.0.2"`. Then in Arduino IDE use **Sketch → Export Compiled Binary** to create the `.bin` file.
+3. Create a new release in your repository's **Releases** (e.g. `v1.0.2`) and attach the `.bin` file.
+4. Update `version.json` at the top of the `main` branch as shown below. The `version` must match `FW_VERSION` in the code, without the `v`.
 
 ```json
 {
   "version": "1.0.2",
-  "url": "[https://github.com/본인아이디/저장소이름/releases/download/v1.0.2/ESP32_4848s040.ino.bin](https://github.com/본인아이디/저장소이름/releases/download/v1.0.2/ESP32_4848s040.ino.bin)"
+  "url": "https://github.com/YOUR-USERNAME/YOUR-REPO/releases/download/v1.0.2/ESP32_4848s040.ino.bin"
 }
+```
+
+---
+
+## 🙏 Credits
+
+Original firmware by [kojang07](https://github.com/kojang07): **[kojang07/Radar-360](https://github.com/kojang07/Radar-360)**.
+Aircraft data from [adsb.lol](https://adsb.lol/), [adsb.fi](https://adsb.fi/) and [airplanes.live](https://airplanes.live/). Routes and aircraft details from [adsbdb](https://www.adsbdb.com/), photos from [airport-data.com](https://www.airport-data.com/), weather from [Open-Meteo](https://open-meteo.com/) and rain radar from [RainViewer](https://www.rainviewer.com/).
