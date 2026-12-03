@@ -57,6 +57,7 @@
 // ==========================================
 #define FW_VERSION "1.1.0"
 #define MAP_STYLE_COUNT 4
+#define RADAR_UA "Radar360/" FW_VERSION " (+https://github.com/crumhorn/Radar-360)"
 // Update check points at this fork (crumhorn/Radar-360), not the original kojang07 repo
 const char* GITHUB_VERSION_URL = "https://raw.githubusercontent.com/crumhorn/Radar-360/main/version.json";
 
@@ -125,6 +126,11 @@ struct RadarConfig {
 
   // Auto-show the details page when a new plane becomes the nearest (0 = off)
   int    autoInfoSec   = 8;
+
+  // Aircraft data: 0 = live on demand (tap LIVE for a session), 1 = always live
+  int    dataMode      = 0;
+  int    liveMin       = 30;    // length of a live session in minutes
+  bool   prefetch      = false; // look up route/photo of the 3 nearest planes in advance
 };
 
 struct WeatherData {
@@ -405,6 +411,25 @@ const int R  = 222;
 float sweepAngle = 0;
 unsigned long lastSweepUpdate = 0;
 unsigned long lastApiFetchTime = 0;
+
+// ---- Live sessions: fetch aircraft only while a session runs (or always, in "always live" mode)
+const int LIVE_REFRESH_SEC = 5;        // update interval during a live session
+unsigned long liveUntil = 0;           // millis() when the current session ends (0 = none)
+volatile int apiFailStreak = 0;        // consecutive failed fetches -> back off
+bool isLive() {
+  return cfg.dataMode == 1 || (liveUntil != 0 && (long)(liveUntil - millis()) > 0);
+}
+void startLiveSession() {
+  liveUntil = millis() + (unsigned long)cfg.liveMin * 60000UL;
+  if (liveUntil == 0) liveUntil = 1;
+  apiFailStreak = 0;
+  lastApiFetchTime = millis() - 3600000UL;   // fetch right away
+}
+unsigned long fetchIntervalMs() {
+  unsigned long base = (cfg.dataMode == 1 ? cfg.refreshSec : LIVE_REFRESH_SEC) * 1000UL;
+  int shift = min((int)apiFailStreak, 6);      // 2x, 4x ... after failures, max 5 minutes
+  return min(base << shift, 300000UL);
+}
 const int TRAIL_WIDTH = 45;
 const int SWEEP_SPEED = 40;
 
@@ -469,6 +494,9 @@ void loadConfig() {
   cfg.tzLabel       = preferences.getString("tzLbl", HOME_TZ_LABEL);
   cfg.brightness    = preferences.getInt("brt", 85);
   cfg.autoInfoSec   = constrain(preferences.getInt("autoInf", 8), 0, 60);
+  cfg.dataMode      = constrain(preferences.getInt("dataM", 0), 0, 1);
+  cfg.liveMin       = constrain(preferences.getInt("liveMin", 30), 5, 120);
+  cfg.prefetch      = preferences.getBool("pref", false);
   cfg.autoOtaCheck  = preferences.getBool("autoOta", false);
   preferences.end();
 }
@@ -532,6 +560,9 @@ void saveConfig() {
   preferences.putString("tzLbl", cfg.tzLabel);
   preferences.putInt("brt", cfg.brightness);
   preferences.putInt("autoInf", cfg.autoInfoSec);
+  preferences.putInt("dataM", cfg.dataMode);
+  preferences.putInt("liveMin", cfg.liveMin);
+  preferences.putBool("pref", cfg.prefetch);
   preferences.putBool("autoOta", cfg.autoOtaCheck);
   preferences.end();
 }
@@ -997,11 +1028,24 @@ const char WEB_HTML[] PROGMEM = R"rawliteral(
         <div class="field"><label>Latitude (WGS-84)</label><input type="number" id="lat" name="lat" step="0.0001"></div>
         <div class="field"><label>Longitude (WGS-84)</label><input type="number" id="lon" name="lon" step="0.0001"></div>
         <div class="field"><label>Radius (km, 5-200)</label><input type="number" id="radiusKm" name="radiusKm" min="5" max="200"></div>
-        <div class="field"><label>Refresh interval (sec)</label><input type="number" id="refreshSec" name="refreshSec" min="5" max="60"></div>
+        <div class="field"><label>Aircraft data</label>
+          <select id="dataMode" name="dataMode">
+            <option value="0">Live on demand (tap LIVE on the screen)</option>
+            <option value="1">Always live</option>
+          </select></div>
+        <div class="field"><label>Live session length</label>
+          <select id="liveMin" name="liveMin">
+            <option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option>
+            <option value="60">60 minutes</option><option value="120">120 minutes</option>
+          </select></div>
+        <div class="field"><label>Refresh interval when always live (sec)</label><input type="number" id="refreshSec" name="refreshSec" min="5" max="60"></div>
         <div class="field"><label>Minimum altitude (ft)</label><input type="number" id="minAltFt" name="minAltFt" min="0" max="60000" step="500"></div>
         <div class="field"><label>Maximum altitude (ft)</label><input type="number" id="maxAltFt" name="maxAltFt" min="1000" max="60000" step="500"></div>
         <div class="field"><label>Maximum aircraft (1~40)</label><input type="number" id="maxAc" name="maxAc" min="1" max="40"></div>
       </div>
+      <div class="hint">Live on demand is kinder to the free ADS-B services: a session updates every 5 seconds, then stops. Tap the top-left box on the screen, or use the button below, to start one.</div>
+      <button type="button" class="btn" style="margin-top:8px;" onclick="fetch('/api/live',{method:'POST'}).then(()=>alert('Live session started'))">Start live session now</button>
+      <label class="chk" style="margin-top:10px;"><input type="checkbox" id="prefetch" name="prefetch"> Look up route and photo of the 3 nearest planes in advance (faster taps, more requests)</label>
 
       <h2 style="margin-top:18px;">Display & Units</h2>
       <div class="grid">
@@ -1107,7 +1151,7 @@ const PRESETS = {
   SYDNEY:[-33.9399,151.1753], LONDON:[51.4700,-0.4543], PARIS:[49.0097,2.5479],
   FRANKFURT:[50.0379,8.5622], NEWYORK:[40.6413,-73.7781], LA:[33.9416,-118.4085]
 };
-const CHKS = ['showMapBg','showScanLine','showCallsign','showAltitude','showHeading','showSpeed','showDistance','showAcType','showVectors',
+const CHKS = ['prefetch','showMapBg','showScanLine','showCallsign','showAltitude','showHeading','showSpeed','showDistance','showAcType','showVectors',
               'wxUseRadarLoc','wxShowCards','wxFeelsLike','wxPrecip','wxHumidity','wxWind','wxPressure'];
 let pvSweep = 45;
 let currentIpStr = '-';
@@ -1257,7 +1301,7 @@ async function loadState() {
   document.getElementById('ipPreview').innerText = d.ip;
   document.getElementById('fwCur').innerText = d.fwVer || '-';
   ['ssid','hostname','preset','mapStyle','lat','lon','radiusKm','refreshSec','minAltFt','maxAltFt','maxAc',
-   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec']
+   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec','dataMode','liveMin']
     .forEach(k => { if (document.getElementById(k)) document.getElementById(k).value = d[k]; });
   syncViewMode(String(d.viewMode));
   document.getElementById('hostPreview').innerText = d.hostname;
@@ -1310,7 +1354,7 @@ async function saveAll(e) {
   document.getElementById('wxLat').disabled = false; document.getElementById('wxLon').disabled = false;
   const params = new URLSearchParams();
   ['ssid','pass','hostname','preset','mapStyle','lat','lon','radiusKm','refreshSec','minAltFt','maxAltFt','maxAc',
-   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec']
+   'unitDist','unitAlt','unitSpeed','viewMode','wxLat','wxLon','unitTemp','unitPrecip','brightness','autoInfoSec','dataMode','liveMin']
     .forEach(k => { const el = document.getElementById(k); if (el) params.append(k, el.value); });
   CHKS.forEach(k => { const el = document.getElementById(k); if (el) params.append(k, el.checked ? '1' : '0'); });
   toggleWxLoc();
@@ -1397,6 +1441,7 @@ void handleScreenshot() {
 void setupWebServer() {
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html", WEB_HTML); });
   server.on("/screenshot.bmp", HTTP_GET, handleScreenshot);
+  server.on("/api/live", HTTP_POST, []() { startLiveSession(); server.send(200, "text/plain", "OK"); });
 
   server.on("/api/config", HTTP_GET, []() {
     String j = "{";
@@ -1418,6 +1463,7 @@ void setupWebServer() {
     j += "\"wxPrecip\":" + String(cfg.wxPrecip ? "true" : "false") + ",\"wxHumidity\":" + String(cfg.wxHumidity ? "true" : "false") + ",";
     j += "\"wxWind\":" + String(cfg.wxWind ? "true" : "false") + ",\"wxPressure\":" + String(cfg.wxPressure ? "true" : "false") + ",";
     j += "\"autoInfoSec\":" + String(cfg.autoInfoSec) + ",";
+    j += "\"dataMode\":" + String(cfg.dataMode) + ",\"liveMin\":" + String(cfg.liveMin) + ",\"prefetch\":" + String(cfg.prefetch ? "true" : "false") + ",";
     j += "\"brightness\":" + String(cfg.brightness) + "}";
     server.send(200, "application/json", j);
   });
@@ -1500,6 +1546,9 @@ void setupWebServer() {
     cfg.wxPressure    = (server.arg("wxPressure") == "1");
     if (server.hasArg("brightness")) cfg.brightness = constrain(server.arg("brightness").toInt(), 10, 100);
     if (server.hasArg("autoInfoSec")) cfg.autoInfoSec = constrain(server.arg("autoInfoSec").toInt(), 0, 60);
+    if (server.hasArg("dataMode")) cfg.dataMode = constrain(server.arg("dataMode").toInt(), 0, 1);
+    if (server.hasArg("liveMin"))  cfg.liveMin  = constrain(server.arg("liveMin").toInt(), 5, 120);
+    if (server.hasArg("prefetch")) cfg.prefetch = (server.arg("prefetch") == "1");
 
     if (fabs(oldLat - cfg.lat) > 0.0001 || fabs(oldLon - cfg.lon) > 0.0001 ||
         fabs(oldRad - cfg.radiusKm) > 1.0f || oldSty != cfg.mapStyle || oldView != cfg.viewMode) {
@@ -1714,7 +1763,7 @@ bool tryFetchFromUrl(const String &url, const char* serverTag) {
   WiFiClientSecure client; client.setInsecure(); client.setTimeout(15);
   HTTPClient http;
   http.setConnectTimeout(10000); http.setTimeout(15000); http.setReuse(false);
-  http.addHeader("User-Agent", "ESP32-S3-Radar360/1.0");
+  http.addHeader("User-Agent", RADAR_UA);
   http.addHeader("Accept", "application/json");
   http.addHeader("Accept-Encoding", "identity");
 
@@ -1788,11 +1837,12 @@ void fetchAircraftData() {
   float rangeLim = cfg.radiusKm;
   int apiRadiusNm = max(10, (int)roundf(rangeLim / 1.852f));
   String path = String(cfg.lat, 4) + "/" + String(cfg.lon, 4) + "/" + String(apiRadiusNm);
-  if (tryFetchFromUrl("https://api.adsb.lol/v2/point/" + path, "adsb.lol")) return;
+  if (tryFetchFromUrl("https://api.adsb.lol/v2/point/" + path, "adsb.lol")) { apiFailStreak = 0; return; }
   delay(250);
-  if (tryFetchFromUrl("https://opendata.adsb.fi/api/v2/lat/" + String(cfg.lat, 4) + "/lon/" + String(cfg.lon, 4) + "/dist/" + String(apiRadiusNm), "adsb.fi")) return;
+  if (tryFetchFromUrl("https://opendata.adsb.fi/api/v2/lat/" + String(cfg.lat, 4) + "/lon/" + String(cfg.lon, 4) + "/dist/" + String(apiRadiusNm), "adsb.fi")) { apiFailStreak = 0; return; }
   delay(250);
-  if (tryFetchFromUrl("https://api.airplanes.live/v2/point/" + path, "airplanes.live")) return;
+  if (tryFetchFromUrl("https://api.airplanes.live/v2/point/" + path, "airplanes.live")) { apiFailStreak = 0; return; }
+  apiFailStreak = apiFailStreak + 1;    // all sources failed: wait longer before the next try
   pendingApiOk = false; pendingDataReady = true;
 }
 
@@ -1844,7 +1894,7 @@ String fitText(String s, int maxChars) {
 String httpGetString(const String &url, int &code) {
   WiFiClientSecure client; client.setInsecure(); client.setTimeout(10);
   HTTPClient http; http.setConnectTimeout(8000); http.setTimeout(10000);
-  http.addHeader("User-Agent", "ESP32-S3-Radar360/1.0");
+  http.addHeader("User-Agent", RADAR_UA);
   code = -1;
   String body = "";
   if (!http.begin(client, url)) return body;
@@ -2041,6 +2091,7 @@ void applyPendingPrefetch() {
 
 // Quietly look up the 3 nearest planes so tapping them is instant
 void maybePrefetchNearest() {
+  if (!cfg.prefetch || !isLive()) return;
   if (showDetail || isAnyHttpsBusy() || pendingPrefetchReady || WiFi.status() != WL_CONNECTED) return;
   if (millis() - lastPrefetchStart < 2000) return;
   for (int i = 0; i < min(3, planeCount); i++) {   // planes[] is sorted nearest first
@@ -2134,6 +2185,7 @@ void applyPendingDetail() {
 }
 
 void applyPendingAircraftData() {
+  if (!isLive()) { pendingDataReady = false; planeCount = 0; return; }   // no live session: show no planes
   if (!pendingDataReady) return;
   noInterrupts();
   planeCount = pendingPlaneCount;
@@ -2491,6 +2543,11 @@ void handleTap(int tx, int ty) {
       }
     }
     return;
+  }
+
+  // LIVE button (top-left box): start or restart a live session
+  if (cfg.viewMode == 0 && cfg.dataMode == 0 && tx >= 6 && tx <= 118 && ty >= 6 && ty <= 48) {
+    startLiveSession(); return;
   }
 
   bool hitViewBtn = (cfg.viewMode == 1) ? (tx >= 5 && tx <= 95 && ty >= 5 && ty <= 55)
@@ -3024,11 +3081,21 @@ void drawRadarFrameToCanvas() {
     radarCanvas.setTextSize(1);
   }
 
+  // Top-left box: data status, and the LIVE button in "live on demand" mode
+  bool liveNow = isLive();
   radarCanvas.fillRect(6, 6, 112, 42, TFT_BLACK);
-  radarCanvas.drawRect(6, 6, 112, 42, greenBright);
+  radarCanvas.drawRect(6, 6, 112, 42, liveNow ? greenBright : TFT_YELLOW);
   radarCanvas.setTextDatum(top_left); radarCanvas.setTextSize(2);
-  if (apiOk) {
-    radarCanvas.setTextColor(green); radarCanvas.drawString("ADS-B", 10, 8);
+  if (!liveNow) {
+    radarCanvas.setTextColor(TFT_YELLOW); radarCanvas.drawString("TAP FOR", 10, 8);
+    radarCanvas.drawString("LIVE", 10, 28);
+  } else if (apiOk) {
+    String l1 = "ADS-B";
+    if (cfg.dataMode == 0) {
+      long rem = (long)(liveUntil - millis()) / 1000;
+      l1 = "LIVE " + (rem >= 60 ? String(rem / 60) + "m" : String(max(rem, 0L)) + "s");
+    }
+    radarCanvas.setTextColor(green); radarCanvas.drawString(l1, 10, 8);
     radarCanvas.setTextColor(greenBright); radarCanvas.drawString("AC:" + String(planeCount), 10, 28);
   } else {
     radarCanvas.setTextColor(radarCanvas.color565(255, 80, 80)); radarCanvas.drawString(apiStatusMsg, 10, 16);
@@ -3135,6 +3202,7 @@ void setup() {
   startMapFetchBackground();
   lastApiFetchTime = millis() - ((unsigned long)cfg.refreshSec * 1000UL);
   lastWxFetchTime  = millis() - WX_FETCH_INTERVAL + 5000UL;
+  if (cfg.dataMode == 0) startLiveSession();     // start with one live session after power-on
 
   drawRadarFrameToCanvas();
   radarCanvas.pushSprite(0, 0);
@@ -3210,7 +3278,7 @@ void loop() {
       startMapFetchBackground();
     }
     if (!isAnyHttpsBusy()) {
-      if (cfg.viewMode == 0 && millis() - lastApiFetchTime > (unsigned long)cfg.refreshSec * 1000UL) {
+      if (cfg.viewMode == 0 && isLive() && millis() - lastApiFetchTime > fetchIntervalMs()) {
         lastApiFetchTime = millis();
         startAircraftFetchBackground();
       } else if (millis() - lastWxFetchTime > WX_FETCH_INTERVAL) {

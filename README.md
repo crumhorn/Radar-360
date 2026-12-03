@@ -66,6 +66,14 @@ Real screenshots taken from the device with the built-in screenshot download.
 * The map keeps zooming in down to 5 km, so you can see streets and runways.
 * Fixed: changing the radius while the screen was fetching plane data used to skip the map reload.
 
+### Live on demand (kinder to the free ADS-B services)
+* By default the screen no longer asks the ADS-B services for planes around the clock. **Tap the top-left box ("TAP FOR LIVE")** to start a live session: planes update every 5 seconds for 30 minutes (configurable: 10–120 min), and the box counts down (`LIVE 29m`). Tap it again to restart the timer.
+* One session is about 360 requests, instead of roughly 8,600 a day when polling every 10 seconds nonstop. A session starts automatically after power-on.
+* Prefer the old behaviour? Set **Aircraft data → Always live** in the web console's Radar tab.
+* If all three services fail, the screen waits longer before each retry (up to 5 minutes) instead of hammering them.
+* Requests identify themselves as `Radar360/<version>` with a link to this repo.
+* Looking up routes and photos for the 3 nearest planes in advance is now **off by default** (details load when you tap). Turn it on in the web console for faster taps.
+
 ### Satellite maps
 * Two new map styles next to DARK GRAY and ROADMAP:
   * **SATELLITE:** worldwide satellite imagery from [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9).
