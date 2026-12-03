@@ -901,6 +901,8 @@ const char WEB_HTML[] PROGMEM = R"rawliteral(
       <span class="preview-badge" id="pvModeLabel">FLIGHT RADAR</span>
     </div>
     <canvas id="previewCanvas" width="480" height="480"></canvas>
+    <a class="btn" href="/screenshot.bmp" download style="margin-top:12px;text-decoration:none;">Download screenshot of the real screen</a>
+    <div class="hint" style="margin-top:6px;">The preview above is simulated. The screenshot is exactly what the display shows right now (480 × 480 BMP, takes a few seconds).</div>
   </div>
 
   <div class="tabs">
@@ -1302,8 +1304,70 @@ loadState();
 </html>
 )rawliteral";
 
+// ---- Screenshot: streams what the display currently shows as a 24-bit BMP (480x480).
+// Reads back the RGB panel's framebuffer, so it captures every screen (radar, details, settings).
+// The display doesn't update while this runs (a few seconds), because loop() is busy sending.
+static void putLE16(uint8_t* p, uint16_t v) { p[0] = v & 0xFF; p[1] = v >> 8; }
+static void putLE32(uint8_t* p, uint32_t v) { p[0] = v & 0xFF; p[1] = (v >> 8) & 0xFF; p[2] = (v >> 16) & 0xFF; p[3] = v >> 24; }
+
+void handleScreenshot() {
+  const int W = SCREEN_W, H = SCREEN_H;
+  const uint32_t rowBytes = W * 3;                 // 1440, already a multiple of 4 (no padding)
+  const uint32_t imgBytes = rowBytes * H;
+  const int ROWS_PER_CHUNK = 8;
+
+  lgfx::rgb888_t* px  = (lgfx::rgb888_t*)malloc(W * ROWS_PER_CHUNK * sizeof(lgfx::rgb888_t));
+  uint8_t*        out = (uint8_t*)malloc(rowBytes * ROWS_PER_CHUNK);
+  if (!px || !out) {
+    free(px); free(out);
+    server.send(503, "text/plain", "Not enough memory for a screenshot right now, try again.");
+    return;
+  }
+
+  uint8_t hdr[54] = {0};
+  hdr[0] = 'B'; hdr[1] = 'M';
+  putLE32(hdr + 2, 54 + imgBytes);   // file size
+  putLE32(hdr + 10, 54);             // pixel data offset
+  putLE32(hdr + 14, 40);             // info header size
+  putLE32(hdr + 18, W);
+  putLE32(hdr + 22, H);              // positive height = rows stored bottom-up
+  putLE16(hdr + 26, 1);              // planes
+  putLE16(hdr + 28, 24);             // bits per pixel
+  putLE32(hdr + 34, imgBytes);
+  putLE32(hdr + 38, 2835);           // 72 dpi
+  putLE32(hdr + 42, 2835);
+
+  String fname = "radar-360.bmp";
+  struct tm ti;
+  if (getLocalTime(&ti, 10)) {
+    char b[40]; strftime(b, sizeof(b), "radar-360-%Y%m%d-%H%M%S.bmp", &ti); fname = b;
+  }
+  server.sendHeader("Content-Disposition", "attachment; filename=\"" + fname + "\"");
+  server.sendHeader("Cache-Control", "no-store");
+  server.setContentLength(54 + imgBytes);
+  server.send(200, "image/bmp", "");
+  server.sendContent((const char*)hdr, sizeof(hdr));
+
+  // BMP rows go bottom-up: send chunks starting from the bottom of the screen.
+  for (int yEnd = H; yEnd > 0; yEnd -= ROWS_PER_CHUNK) {
+    int y0 = max(0, yEnd - ROWS_PER_CHUNK);
+    int n = yEnd - y0;
+    lcd.readRect(0, y0, W, n, px);
+    uint8_t* o = out;
+    for (int r = n - 1; r >= 0; --r) {             // reverse row order inside the chunk too
+      const lgfx::rgb888_t* row = px + r * W;
+      for (int x = 0; x < W; ++x) { *o++ = row[x].b; *o++ = row[x].g; *o++ = row[x].r; }
+    }
+    server.sendContent((const char*)out, n * rowBytes);
+    if (!server.client().connected()) break;
+  }
+
+  free(px); free(out);
+}
+
 void setupWebServer() {
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html", WEB_HTML); });
+  server.on("/screenshot.bmp", HTTP_GET, handleScreenshot);
 
   server.on("/api/config", HTTP_GET, []() {
     String j = "{";
