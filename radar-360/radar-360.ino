@@ -55,9 +55,10 @@
 // ==========================================
 // 0. OTA 버전 관리 설정
 // ==========================================
-#define FW_VERSION "1.0.2"
+#define FW_VERSION "1.1.0"
 #define MAP_STYLE_COUNT 4
-const char* GITHUB_VERSION_URL = "https://raw.githubusercontent.com/kojang07/Radar-360/main/version.json";
+// Update check points at this fork (crumhorn/Radar-360), not the original kojang07 repo
+const char* GITHUB_VERSION_URL = "https://raw.githubusercontent.com/crumhorn/Radar-360/main/version.json";
 
 String otaLatestVer = FW_VERSION;
 String otaBinUrl    = "";

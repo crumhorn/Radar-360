@@ -117,7 +117,7 @@ Real screenshots taken from the device with the built-in screenshot download.
 * **GitHub OTA:** in the web console's `System` tab, **Check GitHub → Update Now** installs the latest firmware from GitHub Releases.
 * **Local `.bin` upload:** pick a compiled `.bin` file in your browser to update.
 
-> ⚠️ In this fork, `GITHUB_VERSION_URL` still points to the original repository. **Check GitHub → Update Now** would install the original firmware and remove this fork's changes. Update over USB or with a local `.bin` instead, or point `GITHUB_VERSION_URL` at your own `version.json` (see below).
+> In this fork, **Check GitHub** looks at this repository's [`version.json`](version.json), so it only offers this fork's own releases, never the original firmware. If you fork it again, change `GITHUB_VERSION_URL` to your own repository (see below).
 
 ---
 
@@ -164,15 +164,15 @@ The sketch must be in a folder with the same name: `radar-360/radar-360.ino`. Op
 
 ## 🚀 Publishing your own OTA updates
 
-1. At the top of the sketch, set `GITHUB_VERSION_URL` to the raw address of the `version.json` in your own repository.
-2. For a new release, **raise the version number** at the top of the code, e.g. `#define FW_VERSION "1.0.2"`. Then in Arduino IDE use **Sketch → Export Compiled Binary** to create the `.bin` file.
-3. Create a new release in your repository's **Releases** (e.g. `v1.0.2`) and attach the `.bin` file.
+1. At the top of the sketch, `GITHUB_VERSION_URL` must be the raw address of the `version.json` in your own repository. In this fork it's `https://raw.githubusercontent.com/crumhorn/Radar-360/main/version.json`.
+2. For a new release, **raise the version number** at the top of the code, e.g. `#define FW_VERSION "1.1.0"`. Then in Arduino IDE use **Sketch → Export Compiled Binary** to create the `.bin` file.
+3. Create a new release in your repository's **Releases** (e.g. `v1.1.0`) and attach the `.bin` file.
 4. Update `version.json` at the top of the `main` branch as shown below. The `version` must match `FW_VERSION` in the code, without the `v`.
 
 ```json
 {
-  "version": "1.0.2",
-  "url": "https://github.com/YOUR-USERNAME/YOUR-REPO/releases/download/v1.0.2/ESP32_4848s040.ino.bin"
+  "version": "1.1.0",
+  "url": "https://github.com/YOUR-USERNAME/YOUR-REPO/releases/download/v1.1.0/radar-360.ino.bin"
 }
 ```
 
